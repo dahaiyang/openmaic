@@ -526,6 +526,42 @@ export const TOKEN_PLAN_PRESETS: TokenPlanPreset[] = [
       webFetch: { providerId: 'kimi', baseUrl: 'https://api.kimi.ai/coding/v1' },
     },
   },
+  // ── OpenCode Go ─────────────────────────────────────────────────────────
+  // The Go plan key authenticates against OpenCode's inference gateway, which
+  // is OpenAI-compatible at /inference/go/v1 (the equivalent
+  // /inference/go/openai/v1 serves the same routes). One key covers the
+  // gateway's whole chat catalogue — 33 models across vendors — of which the
+  // curated list below is the set this deployment seeds; the gateway needs the
+  // `x-opencode-session` header and a product User-Agent on every request,
+  // attached by lib/config/opencode-go-headers.ts. The plan's chat provider is
+  // the `opencode-go` registry entry, so its preset keeps its own id and no
+  // personal provider shares it. One global endpoint, so the plan is listed
+  // under both regions. Image, video, speech and search are not declared and
+  // stay untouched.
+  {
+    id: 'opencode-go',
+    name: 'OpenCode Go',
+    websiteUrl: 'https://opencode.ai/console/go',
+    apiKeyPlaceholder: 'sk-...',
+    icon: '/logos/opencode.svg',
+    category: 'token_plan',
+    modalities: {
+      llm: {
+        providerId: 'opencode-go',
+        baseUrl: 'https://opencode.ai/inference/go/v1',
+        apiFormat: 'openai',
+        defaultModels: [
+          'deepseek-v4.1-flash',
+          'deepseek-v4-pro',
+          'glm-5.4',
+          'kimi-k3',
+          'minimax-m4',
+          'qwen3.8-max',
+        ],
+        defaultModelId: 'deepseek-v4.1-flash',
+      },
+    },
+  },
   // ── DeepSeek (last = lowest priority) ───────────────────────────────────
   // Pay-as-you-go rather than a subscription, but one DeepSeek platform key
   // covers chat, speech synthesis (/v1/tools/tts), speech recognition

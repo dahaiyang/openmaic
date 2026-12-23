@@ -1,0 +1,12 @@
+<svg width="480" height="480" viewBox="0 0 480 480" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_opencode)">
+<rect width="480" height="480" fill="black"/>
+<path d="M150 170L220 240L150 310" stroke="white" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M258 312H330" stroke="white" stroke-width="34" stroke-linecap="round"/>
+</g>
+<defs>
+<clipPath id="clip0_opencode">
+<rect width="480" height="480" rx="80" fill="white"/>
+</clipPath>
+</defs>
+</svg>

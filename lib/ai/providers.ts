@@ -60,6 +60,7 @@ import {
 } from './thinking-config';
 import { createLogger } from '@/lib/logger';
 import { withAppAttributionInit } from '@/lib/config/app-attribution';
+import { withOpenCodeGoInit } from '@/lib/config/opencode-go-headers';
 import { normalizeAzureBaseUrl } from './azure';
 // NOTE: Do NOT import thinking-context.ts here — it uses node:async_hooks
 // which is server-only, and this file is also used on the client via
@@ -1586,6 +1587,57 @@ export const PROVIDERS: Record<ProviderId, ProviderConfig> = {
     ],
   },
 
+  // OpenCode's Go plan: one key for a 33-model OpenAI-compatible catalogue.
+  // `/inference/go/v1` and `/inference/go/openai/v1` both serve
+  // /chat/completions and /models; the shorter path is the default here. Every
+  // request to the gateway needs the `x-opencode-session` header and a product
+  // User-Agent, which lib/config/opencode-go-headers.ts attaches on the shared
+  // transport. Windows and vision below come from the plan's /models listing
+  // for the mainline model; the cross-vendor ids it also serves are listed
+  // without windows, as with the other gateways, so no unpublished number is
+  // invented. Thinking is attached from model-metadata.
+  'opencode-go': {
+    id: 'opencode-go',
+    name: 'OpenCode Go',
+    type: 'openai',
+    defaultBaseUrl: 'https://opencode.ai/inference/go/v1',
+    requiresApiKey: true,
+    icon: '/logos/opencode.svg',
+    models: [
+      {
+        id: 'deepseek-v4.1-flash',
+        name: 'DeepSeek V4.1 Flash',
+        contextWindow: 1000000,
+        outputWindow: 384000,
+        capabilities: { streaming: true, tools: true, vision: true },
+      },
+      // The speed tier of the same model, so it keeps its windows and inputs.
+      {
+        id: 'deepseek-v4.1-flash-fast',
+        name: 'DeepSeek V4.1 Flash Fast',
+        contextWindow: 1000000,
+        outputWindow: 384000,
+        capabilities: { streaming: true, tools: true, vision: true },
+      },
+      {
+        id: 'deepseek-v4-pro',
+        name: 'DeepSeek V4 Pro',
+        capabilities: { streaming: true, tools: true },
+      },
+      { id: 'glm-5.4', name: 'GLM-5.4', capabilities: { streaming: true, tools: true } },
+      { id: 'kimi-k3', name: 'Kimi K3', capabilities: { streaming: true, tools: true } },
+      { id: 'minimax-m4', name: 'MiniMax M4', capabilities: { streaming: true, tools: true } },
+      { id: 'qwen3.8-max', name: 'Qwen3.8 Max', capabilities: { streaming: true, tools: true } },
+      { id: 'gpt-6-luna', name: 'GPT-6 Luna', capabilities: { streaming: true, tools: true } },
+      { id: 'grok-4.7', name: 'Grok 4.7', capabilities: { streaming: true, tools: true } },
+      {
+        id: 'claude-haiku-5-5',
+        name: 'Claude Haiku 5.5',
+        capabilities: { streaming: true, tools: true },
+      },
+    ],
+  },
+
   ollama: {
     id: 'ollama',
     name: 'Ollama',
@@ -2441,6 +2493,9 @@ export function getModel(config: ModelConfig): ModelWithInfo {
     // App attribution first: gateways that support it (TokenDance) receive
     // X-App-URL on every outbound request; every other provider is untouched.
     fetchInit = withAppAttributionInit(fetchInput, fetchInit);
+    // The OpenCode Go gateway refuses a request without a session id or with a
+    // bare SDK User-Agent; both headers go on there, nowhere else.
+    fetchInit = withOpenCodeGoInit(fetchInput, fetchInit);
     // Without a key (a local or self-hosted server) the SDK still sends an
     // empty bearer token: send no Authorization header instead.
     if (!effectiveApiKey) fetchInit = withoutEmptyBearer(fetchInit);

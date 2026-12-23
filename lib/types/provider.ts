@@ -24,6 +24,7 @@ export type BuiltInProviderId =
   | 'tencent-hunyuan'
   | 'xiaomi'
   | 'tokendance'
+  | 'opencode-go'
   | 'lemonade'
   | 'ollama'
   | 'chatgpt-plan';

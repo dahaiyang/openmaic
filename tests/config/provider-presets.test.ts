@@ -298,6 +298,7 @@ describe('token plan regions', () => {
       'minimax-intl',
       'xiaomi-intl',
       'kimi-intl',
+      'opencode-go',
       'deepseek',
     ]);
     expect(idsIn('domestic')).toEqual([
@@ -306,6 +307,7 @@ describe('token plan regions', () => {
       'volcengine-ark',
       'xiaomi',
       'kimi',
+      'opencode-go',
       'deepseek',
     ]);
   });

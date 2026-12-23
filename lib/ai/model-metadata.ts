@@ -163,6 +163,10 @@ const kimiK3Effort = effortCapability('openai', ['low', 'high', 'max'], 'max');
 
 // TokenDance 网关统一 reasoning_effort（见 THINKING_CAPABILITIES 末尾的注释）
 const tokendanceEffort = effortCapability('openai', ['low', 'medium', 'high'], 'medium');
+
+// OpenCode Go 网关：/models 为各家模型统一声明 reasoning effort low/high/max，
+// 思考不可关闭（无 none 档），深度只能调档——与网关自身的口径一致。
+const opencodeGoEffort = effortCapability('openai', ['low', 'high', 'max'], 'high');
 const grok46Effort = effortCapability('openai', ['low', 'medium', 'high', 'xhigh'], 'high');
 const grok45Effort = effortCapability('openai', ['low', 'medium', 'high'], 'high');
 const grok43Effort = effortCapability('openai', ['none', 'low', 'medium', 'high'], 'none');
@@ -506,6 +510,20 @@ const THINKING_CAPABILITIES: Record<string, ThinkingCapability> = {
   [getModelMetadataKey('tokendance', 'qwen3.8-max')]: tokendanceEffort,
   [getModelMetadataKey('tokendance', 'seed-2.1-pro')]: tokendanceEffort,
   [getModelMetadataKey('tokendance', 'minimax-m3')]: tokendanceEffort,
+
+  // OpenCode Go 套餐（OpenAI 兼容，/inference/go/v1）：网关为目录里的每个
+  // 模型统一透传 reasoning_effort（low/high/max），跨厂商模型同样走网关字段
+  // ——与 TokenDance、火山 Ark 套餐跨厂商模型的口径一致。
+  [getModelMetadataKey('opencode-go', 'deepseek-v4.1-flash')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'deepseek-v4.1-flash-fast')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'deepseek-v4-pro')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'glm-5.4')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'kimi-k3')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'minimax-m4')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'qwen3.8-max')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'gpt-6-luna')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'grok-4.7')]: opencodeGoEffort,
+  [getModelMetadataKey('opencode-go', 'claude-haiku-5-5')]: opencodeGoEffort,
 };
 
 export function getCatalogThinkingCapability(
