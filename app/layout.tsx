@@ -15,6 +15,8 @@ import { AgentRegistryInit } from '@/components/agent-registry-init';
 import { ModelSettingsInit } from '@/components/model-settings-init';
 import { StorageHealthNotice } from '@/components/storage-health-notice';
 import { AccessCodeGuard } from '@/components/access-code-guard';
+import { AccountShellExtensions } from '@/components/accounts/account-shell-extensions';
+import { hostAccountsEnabled } from '@/lib/server/accounts/enabled';
 import { WorkbenchShellExtensionsProvider } from '@/lib/workbench/shell-extensions';
 import { loadLocaleResource } from '@/lib/i18n/load-resource';
 import { LOCALE_COOKIE, resolveRequestLocale } from '@/lib/i18n/resolve-locale';
@@ -77,6 +79,18 @@ export default async function RootLayout({
   const resources = await loadLocaleResource(locale);
   const { initialMobileLayout } = identifyRequestDevice(headerStore.get('user-agent'));
 
+  // The app under the shell's extension slots. In this fork's account mode an
+  // identity provider is nested around it, so the account block shows who is
+  // signed in instead of the local learner profile; with the switch off the
+  // tree is exactly upstream's.
+  const app = (
+    <ExporterSdkProvider enabled={isExporterSdkEnabled()}>
+      <NativeChatContext value={isPiNativeChildRuntimeEnabled()}>
+        <AccessCodeGuard>{children}</AccessCodeGuard>
+      </NativeChatContext>
+    </ExporterSdkProvider>
+  );
+
   return (
     <html lang={locale} suppressHydrationWarning>
       <head>
@@ -96,11 +110,11 @@ export default async function RootLayout({
                   account summary provides them here (see
                   `lib/workbench/shell-extensions.tsx`). */}
               <WorkbenchShellExtensionsProvider>
-                <ExporterSdkProvider enabled={isExporterSdkEnabled()}>
-                  <NativeChatContext value={isPiNativeChildRuntimeEnabled()}>
-                    <AccessCodeGuard>{children}</AccessCodeGuard>
-                  </NativeChatContext>
-                </ExporterSdkProvider>
+                {hostAccountsEnabled() ? (
+                  <AccountShellExtensions>{app}</AccountShellExtensions>
+                ) : (
+                  app
+                )}
               </WorkbenchShellExtensionsProvider>
               <Toaster position="top-center" />
               {/* After the Toaster: this one raises a toast on mount when

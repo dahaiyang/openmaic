@@ -7,6 +7,11 @@ import { expect, it } from 'vitest';
 // Remove an entry in the same change that removes its import. These are
 // individual imports, so a second violation in an existing file still fails.
 const serverExceptions = [
+  // The fork's accounts: route helpers answer with NextResponse, and the
+  // owner auth method reads cookies through next/headers inside a Server
+  // Action, like the identity methods below.
+  'accounts/api.ts -> next/server',
+  'accounts/owner-auth.ts -> next/headers',
   'agent-runtime/generation-tools.ts -> lib/store/media-generation',
   'agent-runtime/route-response.ts -> next/server',
   'agents/http.ts -> next/server',
@@ -89,6 +94,7 @@ const runtimeExceptions = [
   'lib/media/use-asset-url.ts: client, react',
   'lib/model-settings/use-model-settings.ts: client, react',
   'lib/orchestration/registry/store.ts: zustand',
+  'lib/server/accounts/owner-auth.ts: next/headers',
   'lib/server/api-response.ts: next/server',
   'lib/server/identity/anonymous-cookie.ts: next/headers',
   'lib/server/identity/resolve.ts: next/headers',

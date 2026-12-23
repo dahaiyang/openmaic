@@ -5,6 +5,8 @@ import {
   PROVIDER_MIGRATION_URL,
 } from '@/lib/config/provider-migration';
 import { verifyAccessTokenEdge } from '@/lib/server/access-token-edge';
+import { hostAccountsEnabled } from '@/lib/server/accounts/enabled';
+import { ACCOUNT_SESSION_COOKIE, verifyAccountSession } from '@/lib/server/accounts/session';
 import {
   anonymousOwnerForNavigation,
   type NavigationIdentity,
@@ -36,8 +38,39 @@ function apiError(pathname: string, status: number, contractCode: string, messag
   );
 }
 
+/**
+ * In account mode (`HOST_ACCOUNTS_ENABLED`), the paths a signed-out browser
+ * may still reach: the sign-in page and the routes behind it, the health
+ * check, and the access-code endpoints, whose status answer (`enabled:false`)
+ * is what keeps the access-code modal from appearing over the sign-in page.
+ */
+function isPublicAccountPath(pathname: string): boolean {
+  return (
+    pathname === '/login' ||
+    pathname === '/api/health' ||
+    pathname.startsWith('/api/auth/') ||
+    pathname.startsWith('/api/access-code/')
+  );
+}
+
+/** Whether the request carries a valid account session (see `lib/server/accounts/session.ts`). */
+function hasAccountSession(request: NextRequest): boolean {
+  return verifyAccountSession(request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value) !== null;
+}
+
+/** Send a signed-out browser to the sign-in page, and back here afterwards. */
+function redirectToLogin(request: NextRequest, next: string): NextResponse {
+  const url = new URL('/login', request.url);
+  url.searchParams.set('next', next);
+  return NextResponse.redirect(url);
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  // This fork's account mode replaces the access-code gate below: every path
+  // but the sign-in ones needs a signed `maic_account` cookie. Unset, nothing
+  // in this function behaves differently from upstream.
+  const accounts = hostAccountsEnabled();
 
   // This machine-only route verifies its own signed gateway request.
   if (pathname === '/api/sandbox/preview/resolve') return NextResponse.next();
@@ -54,12 +87,17 @@ export async function proxy(request: NextRequest) {
   // /fixer（308, trailingSlash:false），两者相撞会变成无限重定向。
   // 所以 /fixer 和 /fixer/ 都直接当 fixer 根处理；fixer 前端已改成不依赖尾斜杠。
   if (pathname === '/fixer' || pathname.startsWith('/fixer/')) {
-    const fixerCode = process.env.ACCESS_CODE;
-    const token = request.cookies.get('openmaic_access')?.value;
-    const authed = !fixerCode || (token ? await verifyAccessTokenEdge(token, fixerCode) : false);
-    if (!authed) {
-      // 未登录（无有效 access cookie）→ 回首页输码，不在 /fixer/ 下暴露内容
-      return NextResponse.redirect(new URL('/', request.url));
+    if (accounts) {
+      // 账号制：错题集只对登录用户开放（工作区侧栏里的入口也只在登录后出现）。
+      if (!hasAccountSession(request)) return redirectToLogin(request, '/fixer');
+    } else {
+      const fixerCode = process.env.ACCESS_CODE;
+      const token = request.cookies.get('openmaic_access')?.value;
+      const authed = !fixerCode || (token ? await verifyAccessTokenEdge(token, fixerCode) : false);
+      if (!authed) {
+        // 未登录（无有效 access cookie）→ 回首页输码，不在 /fixer/ 下暴露内容
+        return NextResponse.redirect(new URL('/', request.url));
+      }
     }
     // 去掉 /fixer 前缀后原样转给 fixer；fixer 的 ACCESS_CODE 由服务端注入，
     // 浏览器永远不需要知道它（顺带也避免它出现在 URL/日志里）。
@@ -72,12 +110,16 @@ export async function proxy(request: NextRequest) {
   }
 
   // One anonymous owner per browser, established on the page response before
-  // any API request can mint its own.
-  const identity = anonymousOwnerForNavigation({
-    method: request.method,
-    headers: request.headers,
-    pathname,
-  });
+  // any API request can mint its own. Account mode mints nothing: its
+  // registration turns the anonymous fallback off, so the cookie would serve
+  // no request and would only become a claim candidate to clear again.
+  const identity = accounts
+    ? undefined
+    : anonymousOwnerForNavigation({
+        method: request.method,
+        headers: request.headers,
+        pathname,
+      });
 
   // Keep the existing access gate ahead of migration errors.
   const forward = () => {
@@ -94,6 +136,18 @@ export async function proxy(request: NextRequest) {
     }
     return next(request, identity);
   };
+
+  // Account mode: the session cookie is the gate, and the access-code branch
+  // below is skipped entirely — an account deployment has no ACCESS_CODE, and
+  // falling through to it would let everybody in.
+  if (accounts) {
+    if (isPublicAccountPath(pathname)) return forward();
+    if (hasAccountSession(request)) return forward();
+    if (pathname.startsWith('/api/')) {
+      return apiError(pathname, 401, 'UNAUTHENTICATED', 'Sign in required');
+    }
+    return redirectToLogin(request, pathname + request.nextUrl.search);
+  }
 
   const accessCode = process.env.ACCESS_CODE;
   if (!accessCode) {

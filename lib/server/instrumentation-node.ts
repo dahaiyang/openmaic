@@ -338,6 +338,52 @@ async function validateBootConfiguration(role: 'next' | 'standalone'): Promise<v
   //
   // A registration that throws stops the process too, reported as a startup
   // failure with its stack (it is host code, not a setting).
+  //
+  // This fork's own identity: with HOST_ACCOUNTS_ENABLED on, every request is
+  // owned by the account its signed `maic_account` cookie names, and a request
+  // without one is refused rather than becoming an anonymous owner
+  // (`anonymousFallback: false`). Registered here, before the validation
+  // below, which checks the registration it finds. Unset — the upstream
+  // default — nothing is registered and the deployment keeps its
+  // ACCESS_CODE / single-user behavior unchanged.
+  const { hostAccountsEnabled } = await import('@/lib/server/accounts/enabled');
+  if (hostAccountsEnabled()) {
+    // Both fixed-owner settings would be ignored beside this registration, and
+    // the validation below refuses them for that reason. Named here with the
+    // fix, because `docker-compose.defaults.env` ships OWNER_SINGLE_USER=true:
+    // an account deployment has to turn it off in `.env.local`.
+    runConfigurationCheck(() => {
+      const singleUser = process.env.OWNER_SINGLE_USER?.trim().toLowerCase();
+      if (singleUser === 'true' || singleUser === '1') {
+        throw new Error(
+          'HOST_ACCOUNTS_ENABLED serves per-account owners, so OWNER_SINGLE_USER=true would ' +
+            'hand one library to every visitor instead. Set OWNER_SINGLE_USER=false in ' +
+            '.env.local (Docker Compose defaults it to true), or unset HOST_ACCOUNTS_ENABLED.',
+        );
+      }
+      if (process.env.PERSISTENCE_SHARED_OWNER_ID?.trim()) {
+        throw new Error(
+          'HOST_ACCOUNTS_ENABLED serves per-account owners, so PERSISTENCE_SHARED_OWNER_ID ' +
+            'would be ignored. Unset one of them.',
+        );
+      }
+    });
+    const { configureOwnerAuthentication } = await import('@/lib/server/identity');
+    const { accountOwnerAuthMethod } = await import('@/lib/server/accounts/owner-auth');
+    configureOwnerAuthentication({
+      methods: [accountOwnerAuthMethod],
+      anonymousFallback: false,
+    });
+    // The account table, created on demand. In the background and warn-only,
+    // like the other store bootstraps: the database may still be starting
+    // beside this process, and every account route ensures the table itself
+    // (a failed attempt is not cached, so the next caller retries).
+    const { ensureAccountsSchema } = await import('@/lib/server/accounts/store');
+    void ensureAccountsSchema().catch((error) =>
+      console.error('[instrumentation] Account schema bootstrap failed', error),
+    );
+  }
+
   const { validateOwnerIdentityConfiguration } = await import('@/lib/server/identity/registry');
   runConfigurationCheck(validateOwnerIdentityConfiguration);
 
