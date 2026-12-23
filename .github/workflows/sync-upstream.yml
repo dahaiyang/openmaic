@@ -1,7 +1,6 @@
 name: Sync upstream
 
-# Keep this fork's `main` up to date with THU-MAIC/OpenMAIC's `main`, once a
-# day and on demand. A merge (not a rebase) so the local deployment
+# Keep this fork's `main` up to date with THU-MAIC/OpenMAIC's `main`, every hour and on demand. A merge (not a rebase) so the local deployment
 # customizations on this branch keep their history; a conflicting upstream
 # change fails the run and is resolved by hand.
 #
@@ -12,7 +11,7 @@ name: Sync upstream
 
 on:
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
