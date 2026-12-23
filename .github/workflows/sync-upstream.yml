@@ -1,0 +1,49 @@
+name: Sync upstream
+
+# Keep this fork's `main` up to date with THU-MAIC/OpenMAIC's `main`, once a
+# day and on demand. A merge (not a rebase) so the local deployment
+# customizations on this branch keep their history; a conflicting upstream
+# change fails the run and is resolved by hand.
+#
+# The push below uses GITHUB_TOKEN, and commits pushed with it do not trigger
+# any other workflow (a GitHub limitation that prevents recursive runs). The
+# merge commit therefore starts no CI run of its own; push a commit yourself,
+# or dispatch the workflow you want, to have one.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+          # The merge needs the whole history to find a merge base.
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge upstream/main into main
+        run: |
+          set -euo pipefail
+          git config user.name 'dahaiyang'
+          git config user.email '59385970+dahaiyang@users.noreply.github.com'
+          git remote add upstream https://github.com/THU-MAIC/OpenMAIC.git
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo 'Already up to date with upstream/main.'
+            exit 0
+          fi
+          git merge --no-edit upstream/main
+          git push origin main
