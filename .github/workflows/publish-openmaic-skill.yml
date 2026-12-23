@@ -42,9 +42,8 @@ jobs:
   reject-invalid-dispatch:
     name: Reject publish outside main
     if: >-
-      github.repository == 'THU-MAIC/OpenMAIC' &&
-      (github.event_name == 'workflow_dispatch' &&
-      !inputs.dry_run && github.ref != 'refs/heads/main')
+      github.event_name == 'workflow_dispatch' &&
+      !inputs.dry_run && github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -56,7 +55,7 @@ jobs:
 
   bash-3-compatibility:
     name: Verify macOS Bash 3.2 publish compatibility
-    if: github.repository == 'THU-MAIC/OpenMAIC' && github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request'
     runs-on: macos-15
     permissions:
       contents: read
@@ -115,9 +114,8 @@ jobs:
   preview:
     name: Preview ClawHub publish
     if: >-
-      github.repository == 'THU-MAIC/OpenMAIC' &&
-      (github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && inputs.dry_run))
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -189,10 +187,9 @@ jobs:
   publish:
     name: Publish to ClawHub
     if: >-
-      github.repository == 'THU-MAIC/OpenMAIC' &&
-      (github.event_name == 'push' ||
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' && !inputs.dry_run))
+      github.ref == 'refs/heads/main' && !inputs.dry_run)
     runs-on: ubuntu-latest
     environment: clawhub-release
     permissions:

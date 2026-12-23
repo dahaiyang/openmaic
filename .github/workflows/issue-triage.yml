@@ -112,9 +112,7 @@ jobs:
 
   report:
     needs: analyze
-    if: >-
-      github.repository == 'THU-MAIC/OpenMAIC' &&
-      needs.analyze.outputs.issue != ''
+    if: needs.analyze.outputs.issue != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -155,9 +153,7 @@ jobs:
 
   publish:
     needs: [analyze, report]
-    if: >-
-      github.repository == 'THU-MAIC/OpenMAIC' &&
-      needs.analyze.outputs.publish == 'true'
+    if: needs.analyze.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

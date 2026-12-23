@@ -79,7 +79,6 @@ jobs:
   # dry run stays useful to contributors.
   validate:
     name: Validate release candidate
-    if: github.repository == 'THU-MAIC/OpenMAIC'
     runs-on: ubuntu-latest
     # This job runs `pnpm install` and the package builds, which execute
     # third-party code. It gets no write scope and no git credential.
@@ -252,9 +251,7 @@ jobs:
   publish:
     name: Publish to npm
     needs: validate
-    if: >-
-      github.repository == 'THU-MAIC/OpenMAIC' &&
-      (github.event_name == 'push' || inputs.dry_run == false)
+    if: github.event_name == 'push' || inputs.dry_run == false
     runs-on: ubuntu-latest
     environment: release
     outputs:
@@ -444,7 +441,6 @@ jobs:
   mark:
     name: Mark released versions
     needs: publish
-    if: github.repository == 'THU-MAIC/OpenMAIC'
     runs-on: ubuntu-latest
     permissions:
       contents: write # required to push the release marker tags
