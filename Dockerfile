@@ -85,7 +85,9 @@ COPY . .
 # memory, so it does not by itself prevent a host- or VM-level OOM.
 RUN NODE_OPTIONS=--max-old-space-size=1024 pnpm run build:packages
 
-RUN pnpm build
+# The production build's TypeScript pass does not fit the default V8 heap:
+# on a 11 GB 5o2 builder it died with "Ineffective mark-compacts near heap limit".
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 
 # The Runtime as a process of its own (`node runtime/run.mjs`), in the same tree.
 RUN node scripts/collect-runtime.mjs .next/standalone
