@@ -105,6 +105,10 @@ services:
 
   # 自建 SearXNG：给 webSearch 槽位用，免 key、免注册
   searxng:
+    # 独立 profile：默认 `docker compose up` 不拉起（CI 的 smoke test 会拷贝本文件；
+    # 它会以 root 在临时目录建 ./searxng 挂载点，导致清理失败）。
+    # 5o2 上单独启：docker compose --profile searxng up -d searxng
+    profiles: ["searxng"]
     image: searxng/searxng:latest
     container_name: openmaic-searxng
     restart: unless-stopped
