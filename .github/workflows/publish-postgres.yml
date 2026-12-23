@@ -42,6 +42,7 @@ concurrency:
 jobs:
   approval-setup:
     name: Check the approval setup
+    if: github.repository == 'THU-MAIC/OpenMAIC'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -74,11 +75,13 @@ jobs:
 
   build:
     name: Build
+    if: github.repository == 'THU-MAIC/OpenMAIC'
     uses: ./.github/workflows/postgres-artifacts.yml
 
   rehearse:
     name: Rehearse the release
     needs: build
+    if: github.repository == 'THU-MAIC/OpenMAIC'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -118,7 +121,10 @@ jobs:
   publish:
     name: Publish to npm
     needs: [approval-setup, build, rehearse]
-    if: github.event_name == 'workflow_dispatch' && !inputs.dry_run && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'THU-MAIC/OpenMAIC' &&
+      (github.event_name == 'workflow_dispatch' && !inputs.dry_run &&
+      github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     environment: release-postgres
