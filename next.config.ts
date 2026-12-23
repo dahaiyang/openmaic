@@ -78,6 +78,9 @@ const nextConfig: NextConfig = {
   ],
   experimental: {
     proxyClientMaxBodySize: '200mb',
+    // /fixer/* 反代到宿主机 homework-fixer；它的 /analyze 单页要 50~290 秒，
+    // Next 默认 30s 就掐断（实测 socket hang up / 500），这里放宽到 10 分钟。
+    proxyTimeout: 600_000,
     // Loading every route at the start blocks the process, on a slow disk for
     // longer than the 10 s a database connection has to open. A route loads
     // with its first request instead.

@@ -2611,6 +2611,7 @@
     "heroSubtitle": "Share an idea and turn it into a learning journey people can step into",
     "newSession": "New chat",
     "sections": {
+      "fixer": "Mistake Review",
       "sessions": "Chats"
     },
     "coursesEmpty": "No courses yet",

@@ -55,13 +55,16 @@ services:
       # RENDER_MAX_JOBS_PER_USER=0: every caller shares one identity in this
       # topology.
       - RENDER_QUEUE_MAX_JOBS_PER_OWNER=${RENDER_QUEUE_MAX_JOBS_PER_OWNER:-0}
+    # /fixer 反代到宿主机上的 homework-fixer（见 proxy.ts）。
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     networks: &app-networks
       - default # outbound internet (LLM/media provider APIs, etc.)
       - render # reach the render service over the isolated network
     volumes: &app-volumes
       # Optional: the model configuration (copy openmaic.example.yml to
       # openmaic.yml first; a missing file would be mounted as a directory).
-      # - ./openmaic.yml:/app/openmaic.yml:ro
+      - ./openmaic.yml:/app/openmaic.yml:ro
       # Turning a built-in provider off: <CAP>_<VENDOR>_ENABLED=false in
       # .env.local (server-providers.yml is retired; see the configuration docs).
       - openmaic-data:/app/data
@@ -99,6 +102,18 @@ services:
     volumes: *app-volumes
     restart: unless-stopped
     stop_grace_period: 30s
+
+  # 自建 SearXNG：给 webSearch 槽位用，免 key、免注册
+  searxng:
+    image: searxng/searxng:latest
+    container_name: openmaic-searxng
+    restart: unless-stopped
+    volumes:
+      - ./searxng:/etc/searxng:rw
+    environment:
+      - SEARXNG_BASE_URL=http://searxng:8080/
+    networks:
+      - default
 
   # PostgreSQL for the app-embedded persistence API. Started by default; the
   # app waits for its health check. Its port is not published to the host here;

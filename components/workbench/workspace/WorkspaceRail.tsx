@@ -66,6 +66,7 @@ import {
   LoaderCircle,
   MessageCircleQuestion,
   MessagesSquare,
+  NotebookPen,
   RefreshCw,
   Search,
   SquareArrowOutUpRight,
@@ -436,8 +437,18 @@ export function WorkspaceRail({
         <div
           aria-label={t('workspace.utilitiesAria')}
           data-testid="pro-rail-utilities-mini"
-          className="flex shrink-0 flex-col items-center pb-3.5 pt-2"
+          className="flex shrink-0 flex-col items-center gap-1 pb-3.5 pt-2"
         >
+          {/* 错题集：同域反代到 fixer */}
+          <a
+            href="/fixer/"
+            data-testid="pro-nav-fixer-mini"
+            aria-label={t('workspace.sections.fixer')}
+            title={t('workspace.sections.fixer')}
+            className="ws-mini-btn"
+          >
+            <NotebookPen className="size-4" aria-hidden="true" />
+          </a>
           <WorkspaceAccountBlock mini onOpenSettings={onOpenSettings} onOpenGuide={onOpenGuide} />
         </div>
         {miniResizeHandle}
@@ -655,7 +666,21 @@ export function WorkspaceRail({
         aria-label={t('workspace.utilitiesAria')}
         data-testid="pro-rail-utilities"
       >
-        <WorkspaceAccountBlock onOpenSettings={onOpenSettings} onOpenGuide={onOpenGuide} />
+        <div className="flex items-center gap-1.5">
+          <div className="min-w-0 flex-1">
+            <WorkspaceAccountBlock onOpenSettings={onOpenSettings} onOpenGuide={onOpenGuide} />
+          </div>
+          {/* 错题集：同域反代到 fixer */}
+          <a
+            href="/fixer/"
+            data-testid="pro-nav-fixer"
+            aria-label={t('workspace.sections.fixer')}
+            title={t('workspace.sections.fixer')}
+            className="ws-util-btn shrink-0"
+          >
+            <NotebookPen className="size-4" aria-hidden="true" />
+          </a>
+        </div>
       </div>
 
       {drawer ? null : resizeHandle}

@@ -32,6 +32,7 @@ import {
   Atom,
   X,
   Presentation,
+  NotebookPen,
   Loader2,
 } from 'lucide-react';
 import './home-mobile.css';
@@ -779,6 +780,19 @@ export function ClassicHomePage({ maxDocumentBytes }: { maxDocumentBytes: number
       >
         {/* Language Selector */}
         <LanguageSwitcher onOpen={() => setThemeOpen(false)} />
+
+        <div className="w-[1px] h-4 bg-gray-200 dark:bg-gray-700" />
+
+        {/* 错题集：同域反代到 fixer（未登录会被 proxy 弹回首页） */}
+        <a
+          href="/fixer"
+          data-testid="nav-fixer"
+          title={t('workspace.sections.fixer')}
+          className="px-2.5 py-1.5 rounded-full text-sm text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white hover:shadow-sm transition-all flex items-center gap-1.5"
+        >
+          <NotebookPen className="w-4 h-4" />
+          <span className="hidden sm:inline">{t('workspace.sections.fixer')}</span>
+        </a>
 
         <div className="w-[1px] h-4 bg-gray-200 dark:bg-gray-700" />
 

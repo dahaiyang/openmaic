@@ -2611,6 +2611,7 @@
     "heroSubtitle": "说出你的想法，把它变成一段可以亲历的学习旅程",
     "newSession": "新建对话",
     "sections": {
+      "fixer": "错题集",
       "sessions": "对话"
     },
     "coursesEmpty": "还没有课程",

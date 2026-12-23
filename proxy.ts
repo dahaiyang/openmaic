@@ -49,6 +49,28 @@ export async function proxy(request: NextRequest) {
     return new NextResponse('Not found', { status: 404 });
   }
 
+  // --- /fixer: 同域反代到宿主机上的 homework-fixer（子路径单点登录） ---
+  // 不要在这里做 /fixer -> /fixer/ 的重定向：Next 自己会把 /fixer/ 归一化回
+  // /fixer（308, trailingSlash:false），两者相撞会变成无限重定向。
+  // 所以 /fixer 和 /fixer/ 都直接当 fixer 根处理；fixer 前端已改成不依赖尾斜杠。
+  if (pathname === '/fixer' || pathname.startsWith('/fixer/')) {
+    const fixerCode = process.env.ACCESS_CODE;
+    const token = request.cookies.get('openmaic_access')?.value;
+    const authed = !fixerCode || (token ? await verifyAccessTokenEdge(token, fixerCode) : false);
+    if (!authed) {
+      // 未登录（无有效 access cookie）→ 回首页输码，不在 /fixer/ 下暴露内容
+      return NextResponse.redirect(new URL('/', request.url));
+    }
+    // 去掉 /fixer 前缀后原样转给 fixer；fixer 的 ACCESS_CODE 由服务端注入，
+    // 浏览器永远不需要知道它（顺带也避免它出现在 URL/日志里）。
+    const target = pathname === '/fixer' ? '/' : pathname.slice('/fixer'.length) || '/';
+    const dest = new URL(target + request.nextUrl.search, 'http://host.docker.internal:8801');
+    const headers = new Headers(request.headers);
+    headers.set('X-Access-Code', process.env.FIXER_ACCESS_CODE ?? '');
+    headers.delete('host');
+    return NextResponse.rewrite(dest, { request: { headers } });
+  }
+
   // One anonymous owner per browser, established on the page response before
   // any API request can mint its own.
   const identity = anonymousOwnerForNavigation({
