@@ -31,7 +31,11 @@ jobs:
           ref: main
           # The merge needs the whole history to find a merge base.
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          # The merge regularly carries upstream `.github/workflows/*` changes, and the
+          # built-in GITHUB_TOKEN can never push those (no `workflows` permission exists
+          # for it). SYNC_UPSTREAM_TOKEN is a credential with the workflow scope; the
+          # GITHUB_TOKEN fallback keeps forks without the secret working as before.
+          token: ${{ secrets.SYNC_UPSTREAM_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Merge upstream/main into main
         run: |
