@@ -21,7 +21,11 @@ function readCandidateCode(body: unknown): string | null {
 export async function POST(request: Request) {
   const accessCode = process.env.ACCESS_CODE;
   if (!accessCode) {
-    return apiSuccess({ valid: true });
+    // No gate to pass, so no code was accepted: answering `valid: true` here
+    // told every caller its made-up code was the right one. `enabled` is the
+    // same field `/api/access-code/status` reports, and the honest answer to
+    // "is this code valid" on a deployment with no code is no.
+    return apiSuccess({ valid: false, enabled: false });
   }
 
   // Everything down to `consume` runs synchronously, so for a trusted identity

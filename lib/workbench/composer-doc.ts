@@ -143,12 +143,23 @@ export function plainOfSlice(slice: Slice): string {
   return sawBlock ? lines.join('\n') : inlineRun;
 }
 
-/** The clipboard's HTML for a selection: no chips in it, so it pastes as the text does. */
+/**
+ * The clipboard's HTML for a selection: no chips in it, so it pastes as the text
+ * does. (The plain-text flavour is `plainOfSlice`, wired as
+ * `clipboardTextSerializer`.)
+ *
+ * A chip's text goes in a bare `span`, not as a text node on its own:
+ * prosemirror-model stopped accepting a plain string as a node's output spec
+ * (1.25.8, part of the serializer hardening that prosemirror-view's paste fix
+ * builds on), and a `Text` node is not an `Element` either. The span carries no
+ * class and matches no `parseDOM` rule, so pasting it back reads as its text —
+ * which is what a chip is in the string. There is no entry for `text`: a text
+ * node is serialized by prosemirror itself and never looks in this map.
+ */
 export const composerClipboardSerializer = new DOMSerializer(
   {
     paragraph: () => ['p', 0],
-    text: (node) => node.text!,
-    chip: (node) => node.attrs.text as string,
+    chip: (node) => ['span', node.attrs.text as string],
   },
   {},
 );

@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { AccountSettings } from './account-settings';
 import { UsageDashboard } from './usage-dashboard';
 import {
   AlertDialog,
@@ -104,6 +105,9 @@ export function GeneralSettings() {
 
   return (
     <div className="flex flex-col gap-8">
+      {/* This fork's account mode; absent on an access-code deployment. */}
+      <AccountSettings />
+
       {/* Usage statistics dashboard */}
       <UsageDashboard />
 

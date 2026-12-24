@@ -4,6 +4,7 @@ import { buildReadSceneTool } from '@/lib/chat/pi/tools/read-scene';
 import {
   ElementReferenceValidationError,
   extractInteractiveStaticSourceText,
+  INTERACTIVE_SOURCE_HTML_LIMIT,
 } from '@/lib/chat/pi/element-reference';
 import type { StatelessChatRequest } from '@/lib/types/chat';
 
@@ -263,15 +264,25 @@ describe('Pi Director read_scene', () => {
     expect(text).not.toContain('<script');
   });
 
-  it('normalizes malformed Unicode parser failures at the static extractor boundary', () => {
-    expect(() => extractInteractiveStaticSourceText('<body><p>\udc00\udc00</p></body>')).toThrow(
-      ElementReferenceValidationError,
+  it('reads malformed Unicode without failing the parse', () => {
+    // parse5 < 8.1.1 threw "Invalid code point" on a lone low surrogate (the
+    // low-surrogate pairing DoS, GHSA fixed in 8.1.1); it now carries the units
+    // through. Either way nothing is thrown out of this boundary uncontrolled —
+    // the normalization path below covers the failures that remain.
+    expect(extractInteractiveStaticSourceText('<body><p>\udc00\udc00</p></body>')).toBe(
+      '\udc00\udc00',
     );
   });
 
-  it('keeps base evidence available when malformed Unicode cannot be parsed', async () => {
+  it('normalizes a source document over the parse limit at the static extractor boundary', () => {
+    expect(() =>
+      extractInteractiveStaticSourceText('a'.repeat(INTERACTIVE_SOURCE_HTML_LIMIT + 1)),
+    ).toThrow(ElementReferenceValidationError);
+  });
+
+  it('keeps base evidence available when the source cannot be read', async () => {
     const onEvidence = vi.fn();
-    const body = makeInteractiveBody('<body><p>\udc00\udc00</p></body>');
+    const body = makeInteractiveBody('a'.repeat(INTERACTIVE_SOURCE_HTML_LIMIT + 1));
     const result = await buildReadSceneTool({ body, onEvidence }).execute('read-malformed', {
       sceneId: 'scene-game',
     });
@@ -280,7 +291,8 @@ describe('Pi Director read_scene', () => {
     expect(result.details.status).toBe('ok');
     expect(text).toContain('Sort each word into the correct category.');
     expect(text).toContain('unavailable because the source could not be safely read');
-    expect(text).not.toContain('Invalid code point');
+    // The reason never reaches the model: it names our limits, not the document.
+    expect(text).not.toContain('parse limit');
     expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ content: text }));
   });
 

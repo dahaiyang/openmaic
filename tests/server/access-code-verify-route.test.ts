@@ -282,3 +282,17 @@ describe('POST /api/access-code/verify — short-code warning', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 });
+
+describe('POST /api/access-code/verify — no ACCESS_CODE configured', () => {
+  it('reports the gate as disabled instead of calling an arbitrary code valid', async () => {
+    delete process.env.ACCESS_CODE;
+    const POST = await loadPost();
+
+    const res = await POST(verifyRequest('anything-at-all'));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ valid: false, enabled: false });
+    // Nothing was accepted, so nothing is handed a cookie.
+    expect(mocks.cookieSet).not.toHaveBeenCalled();
+  });
+});

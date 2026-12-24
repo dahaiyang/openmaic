@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { convertToLlm } from '@earendil-works/pi-agent-core';
 
+import { INTERACTIVE_SOURCE_HTML_LIMIT } from '@/lib/chat/pi/element-reference';
+
 const COURSEWARE_REFERENCE_FLAG = 'NEXT_PUBLIC_COURSEWARE_REFERENCE_ENABLED';
 let originalCoursewareReferenceFlag: string | undefined;
 
@@ -634,7 +636,10 @@ describe('POST /api/chat/pi cue_user', () => {
     };
     mockDirectorReadSceneDelegation(captured);
     const body = makeInteractiveWordGameBody();
-    body.storeState.scenes[0].content.html = '<body><p>\udc00\udc00</p></body>';
+    // Over the extractor's parse limit: the one trigger that is the reader's own
+    // and not a quirk of whichever HTML parser is installed (parse5 8.1.1 reads
+    // the lone surrogates this used to choke on).
+    body.storeState.scenes[0].content.html = 'a'.repeat(INTERACTIVE_SOURCE_HTML_LIMIT + 1);
 
     const { POST } = await import('@/app/api/chat/pi/route');
     const response = await POST(makeRequest(body));
