@@ -11,6 +11,9 @@ const SIGNAL_EXIT_TIMEOUT_MS = 30_000;
 /** After a signal, how long Next.js may keep finishing open requests once the shutdown is done. */
 const HTTP_CLOSE_GRACE_MS = 10_000;
 
+/** Whether the "no sign-in gate at all" warning has already been printed. */
+let warnedMissingGate = false;
+
 export async function registerNode(
   role: 'next' | 'standalone' = 'next',
   requireWorkers = false,
@@ -257,6 +260,28 @@ async function validateBootConfiguration(role: 'next' | 'standalone'): Promise<v
   // to load is reported as a startup failure, with its stack.
   const { runConfigurationCheck } = await import('@/lib/server/boot-configuration-error');
 
+  // This fork's account switch, before anything else: a value it does not
+  // recognise reads as "off", and an account deployment has no ACCESS_CODE to
+  // fall back to, so a typo would quietly publish the whole library. Refused
+  // here rather than degraded (see `hostAccountsEnvProblem`).
+  const { hostAccountsEnabled, hostAccountsEnvProblem } =
+    await import('@/lib/server/accounts/enabled');
+  runConfigurationCheck(() => {
+    const problem = hostAccountsEnvProblem();
+    if (problem) throw new Error(`[accounts] ${problem}`);
+  });
+  // Warn-only, for the same exposure arrived at deliberately: neither gate is
+  // configured, so every visitor shares one library. Not fatal — that is the
+  // upstream single-machine default, and local development depends on it. Once
+  // per process, like the other boot warnings.
+  if (!hostAccountsEnabled() && !process.env.ACCESS_CODE && !warnedMissingGate) {
+    warnedMissingGate = true;
+    console.warn(
+      '[accounts] Neither HOST_ACCOUNTS_ENABLED nor ACCESS_CODE is set: this server has no ' +
+        'sign-in gate, and anybody who can reach it shares, edits and can delete one library.',
+    );
+  }
+
   // The database, before anything else: every course, chat and asset lives in
   // it and there is no browser-storage fallback, so a server without one would
   // boot, pass its health check and then fail every persistence request. The
@@ -346,7 +371,6 @@ async function validateBootConfiguration(role: 'next' | 'standalone'): Promise<v
   // below, which checks the registration it finds. Unset — the upstream
   // default — nothing is registered and the deployment keeps its
   // ACCESS_CODE / single-user behavior unchanged.
-  const { hostAccountsEnabled } = await import('@/lib/server/accounts/enabled');
   if (hostAccountsEnabled()) {
     // Both fixed-owner settings would be ignored beside this registration, and
     // the validation below refuses them for that reason. Named here with the

@@ -17,11 +17,36 @@ import {
   hashPassword,
 } from '@/lib/server/accounts/store';
 import { apiError } from '@/lib/server/api-response';
+import { SlidingWindowFailureLimiter } from '@/lib/server/attempt-limiter';
+import { clientIdentity, isTrustedProxyIdentity } from '@/lib/server/client-identity';
 
 export const runtime = 'nodejs';
 
+/**
+ * Per-client throttle on registrations, applied only when the forwarding
+ * headers are trusted (`lib/server/attempt-limiter.ts`): without a trusted
+ * proxy every caller collapses into one bucket, and throttling that bucket
+ * would let one attacker close registration for everybody.
+ *
+ * Every attempt counts, successful ones included — the point is not to protect
+ * a credential but to bound how fast accounts can be created at all: each one
+ * costs a scrypt derivation on the thread pool and a row in the table, and the
+ * 409 for an address that is taken is an email prober. There is no
+ * `recordSuccess` for that reason.
+ */
+const registerLimiter = new SlidingWindowFailureLimiter({ maxFailures: 8, windowMs: 10 * 60_000 });
+
 export async function POST(request: Request) {
   if (!hostAccountsEnabled()) return accountsDisabledResponse();
+
+  if (isTrustedProxyIdentity()) {
+    const limit = registerLimiter.consume(clientIdentity(request));
+    if (limit.limited) {
+      const response = apiError('RATE_LIMITED', 429, 'Too many registration attempts');
+      response.headers.set('Retry-After', String(limit.retryAfterSeconds));
+      return response;
+    }
+  }
 
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;

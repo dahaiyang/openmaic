@@ -261,4 +261,22 @@ describe('POST /api/proxy-media', () => {
     expect(res.status).toBe(504);
     expect(await res.json()).toMatchObject({ errorCode: 'UPSTREAM_ERROR' });
   });
+
+  it('12. answers an unexpected failure with a fixed message, not the exception', async () => {
+    mocks.validateUrlForSSRF.mockResolvedValue(null);
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockRejectedValue(new Error('getaddrinfo ENOTFOUND internal-store.openmaic.internal')),
+    );
+
+    const res = await postProxy({ url: 'https://example.com/asset.png' });
+    const json = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(json).toMatchObject({ errorCode: 'INTERNAL_ERROR', error: 'Failed to load the media' });
+    // The undici/DNS message names internal infrastructure; it belongs in the log.
+    expect(JSON.stringify(json)).not.toContain('internal-store');
+  });
 });

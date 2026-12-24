@@ -103,8 +103,14 @@ describe('missing access-code startup warning', () => {
       await register();
       await register();
 
-      expect(console.warn).toHaveBeenCalledOnce();
-      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('ACCESS_CODE is not set'));
+      // Once across both boots. Counted by message: this fork's boot also warns
+      // once that neither sign-in gate is configured, which is the same
+      // configuration seen from the accounts side
+      // (lib/server/instrumentation-node.ts).
+      const unsetCodeWarnings = vi
+        .mocked(console.warn)
+        .mock.calls.filter(([message]) => String(message).includes('ACCESS_CODE is not set'));
+      expect(unsetCodeWarnings).toHaveLength(1);
     },
   );
 

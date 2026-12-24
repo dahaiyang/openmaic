@@ -61,6 +61,7 @@ services:
     networks: &app-networks
       - default # outbound internet (LLM/media provider APIs, etc.)
       - render # reach the render service over the isolated network
+      - db # reach PostgreSQL, which is on no other network
     volumes: &app-volumes
       # Optional: the model configuration (copy openmaic.example.yml to
       # openmaic.yml first; a missing file would be mounted as a directory).
@@ -116,6 +117,8 @@ services:
       - ./searxng:/etc/searxng:rw
     environment:
       - SEARXNG_BASE_URL=http://searxng:8080/
+    # 显式只放 default：这个镜像是上游的第三方服务，不该和 postgres 同网络
+    # （账号表里是全部账号的口令哈希）。postgres 只在内部的 db 网络上。
     networks:
       - default
 
@@ -143,6 +146,12 @@ services:
       start_period: 5s
     volumes:
       - openmaic-postgres:/var/lib/postgresql/data
+    # Only the internal `db` network: the database is reachable from the app (and
+    # the optional runtime), and from nothing else that happens to be started in
+    # this project. On `default` it would also be reachable from every other
+    # service and profile, and the password is the only thing in the way.
+    networks:
+      - db
     restart: unless-stopped
 
   # Isolated MP4 render service (Node 24 + Chromium + FFmpeg) for classroom video
@@ -234,6 +243,12 @@ networks:
   # egress (iptables, see the service's entrypoint) so the untrusted Chromium
   # can't use this shared network to reach the app.
   render:
+    internal: true
+  # Isolated network for app <-> postgres traffic, `internal: true` for the same
+  # reason: the database needs no route to the host or the internet. Keeping it
+  # off `default` is what stops any other service in this file — the searxng
+  # profile in particular — from reaching port 5432 at all.
+  db:
     internal: true
 
 volumes:

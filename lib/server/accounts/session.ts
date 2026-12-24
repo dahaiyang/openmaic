@@ -2,10 +2,16 @@
  * The account session cookie: a signed statement of who is signed in.
  *
  * `maic_account=<payload>.<signature>`, both base64url, where the payload is
- * `{ u: accountId, e: email, x: expiryUnixSeconds }` and the signature is an
- * HMAC-SHA256 over the payload under a key derived from
- * `OPENMAIC_SECRET_KEY`. Nothing is stored server-side: verification is one
- * HMAC, so the proxy can check every request without a database round trip.
+ * `{ u: accountId, e: email, v: sessionVersion, x: expiryUnixSeconds }` and the
+ * signature is an HMAC-SHA256 over the payload under a key derived from
+ * `OPENMAIC_SECRET_KEY`.
+ *
+ * The signature alone only proves the cookie was issued here. `v` is what makes
+ * a session revocable: it names the generation of the account's sessions, and
+ * `maic_account.session_version` decides whether that generation is still
+ * current (see `./verify-live.ts`). Verifying the HMAC stays free of I/O, so
+ * callers that cannot reach the database — and the checks that run before one —
+ * can still reject a forged cookie.
  *
  * Node-only and dependency-light on purpose. `proxy.ts` imports this to gate
  * requests, so it must not reach for `next/headers` or anything else that only
@@ -27,6 +33,8 @@ export const ACCOUNT_SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 export interface AccountSession {
   readonly uid: string;
   readonly email: string;
+  /** The account's session generation this cookie was issued under. */
+  readonly version: number;
   /** Expiry, Unix seconds. */
   readonly exp: number;
 }
@@ -34,6 +42,7 @@ export interface AccountSession {
 interface AccountSessionPayload {
   u: string;
   e: string;
+  v: number;
   x: number;
 }
 
@@ -78,12 +87,21 @@ function sign(payload: string, key: Buffer): string {
  * (see {@link sessionKey}); the caller answers with a server error rather than
  * handing out an unsigned cookie.
  */
-export function signAccountSession({ uid, email }: { uid: string; email: string }): string | null {
+export function signAccountSession({
+  uid,
+  email,
+  version,
+}: {
+  uid: string;
+  email: string;
+  version: number;
+}): string | null {
   const key = sessionKey();
   if (!key) return null;
   const payload: AccountSessionPayload = {
     u: uid,
     e: email,
+    v: version,
     x: Math.floor(Date.now() / 1000) + ACCOUNT_SESSION_MAX_AGE_SECONDS,
   };
   const encoded = base64urlEncode(Buffer.from(JSON.stringify(payload), 'utf8'));
@@ -123,12 +141,18 @@ export function verifyAccountSession(token: string | undefined | null): AccountS
     payload.u === '' ||
     typeof payload.e !== 'string' ||
     typeof payload.x !== 'number' ||
-    !Number.isFinite(payload.x)
+    !Number.isFinite(payload.x) ||
+    // A cookie without a usable version cannot be checked against the account's
+    // current generation, so it is refused rather than trusted: that is what
+    // retires the cookies issued before sessions became revocable.
+    typeof payload.v !== 'number' ||
+    !Number.isInteger(payload.v) ||
+    payload.v < 0
   ) {
     return null;
   }
   if (payload.x <= Math.floor(Date.now() / 1000)) return null;
-  return { uid: payload.u, email: payload.e, exp: payload.x };
+  return { uid: payload.u, email: payload.e, version: payload.v, exp: payload.x };
 }
 
 /**

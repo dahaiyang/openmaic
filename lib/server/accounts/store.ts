@@ -19,6 +19,13 @@ export interface AccountRow {
   readonly id: string;
   readonly email: string;
   readonly password_hash: string;
+  /**
+   * The generation of this account's sessions. A signed cookie carries the
+   * version it was issued under, and anything older is refused, so signing out
+   * or changing the password invalidates every cookie already handed out (see
+   * `./session.ts`, `./verify-live.ts`).
+   */
+  readonly session_version: number;
 }
 
 interface AccountsState {
@@ -66,8 +73,14 @@ export function ensureAccountsSchema(): Promise<void> {
          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
          email text UNIQUE NOT NULL,
          password_hash text NOT NULL,
+         session_version integer NOT NULL DEFAULT 0,
          created_at timestamptz NOT NULL DEFAULT now()
        )`,
+    );
+    // Separately, for a table created before sessions could be revoked: the
+    // CREATE above is a no-op then, so the column has to be added on its own.
+    await accountsPool().query(
+      'ALTER TABLE maic_account ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0',
     );
   })().catch((error) => {
     current.schema = undefined;
@@ -87,7 +100,7 @@ export async function createAccount(email: string, passwordHash: string): Promis
     const { rows } = await accountsPool().query<AccountRow>(
       `INSERT INTO maic_account (email, password_hash)
        VALUES ($1, $2)
-       RETURNING id, email, password_hash`,
+       RETURNING id, email, password_hash, session_version`,
       [email, passwordHash],
     );
     return rows[0];
@@ -102,7 +115,7 @@ export async function createAccount(email: string, passwordHash: string): Promis
 export async function findAccountByEmail(email: string): Promise<AccountRow | undefined> {
   await ensureAccountsSchema();
   const { rows } = await accountsPool().query<AccountRow>(
-    'SELECT id, email, password_hash FROM maic_account WHERE email = $1',
+    'SELECT id, email, password_hash, session_version FROM maic_account WHERE email = $1',
     [email],
   );
   return rows[0];
@@ -111,10 +124,48 @@ export async function findAccountByEmail(email: string): Promise<AccountRow | un
 export async function findAccountById(id: string): Promise<AccountRow | undefined> {
   await ensureAccountsSchema();
   const { rows } = await accountsPool().query<AccountRow>(
-    'SELECT id, email, password_hash FROM maic_account WHERE id = $1',
+    'SELECT id, email, password_hash, session_version FROM maic_account WHERE id = $1',
     [id],
   );
   return rows[0];
+}
+
+/**
+ * Invalidate every session already issued for this account by moving it to the
+ * next version; returns the new version, or `undefined` for an account that is
+ * not there. Signing out does this, so a leaked cookie stops working the moment
+ * its owner signs out on any device.
+ */
+export async function bumpSessionVersion(accountId: string): Promise<number | undefined> {
+  await ensureAccountsSchema();
+  const { rows } = await accountsPool().query<{ session_version: number }>(
+    `UPDATE maic_account SET session_version = session_version + 1
+     WHERE id = $1
+     RETURNING session_version`,
+    [accountId],
+  );
+  return rows[0]?.session_version;
+}
+
+/**
+ * Store a new password hash and invalidate the sessions issued under the old
+ * one, in one statement: a change of password must not leave a cookie from
+ * before it valid, and two statements could leave the password changed with the
+ * old sessions still alive.
+ */
+export async function updatePasswordAndBumpSessionVersion(
+  accountId: string,
+  passwordHash: string,
+): Promise<number | undefined> {
+  await ensureAccountsSchema();
+  const { rows } = await accountsPool().query<{ session_version: number }>(
+    `UPDATE maic_account
+     SET password_hash = $2, session_version = session_version + 1
+     WHERE id = $1
+     RETURNING session_version`,
+    [accountId, passwordHash],
+  );
+  return rows[0]?.session_version;
 }
 
 /** scrypt cost parameters, written into every stored hash. */

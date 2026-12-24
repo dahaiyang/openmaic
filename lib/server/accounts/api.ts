@@ -59,8 +59,16 @@ export function accountsDisabledResponse(): NextResponse {
  * error rather than a rejected credential (the startup log names the
  * variable).
  */
-export function signedInResponse(account: { id: string; email: string }): NextResponse {
-  const token = signAccountSession({ uid: account.id, email: account.email });
+export function signedInResponse(account: {
+  id: string;
+  email: string;
+  session_version: number;
+}): NextResponse {
+  const token = signAccountSession({
+    uid: account.id,
+    email: account.email,
+    version: account.session_version,
+  });
   if (!token) {
     return apiError(
       'INTERNAL_ERROR',

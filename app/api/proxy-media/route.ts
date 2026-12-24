@@ -116,8 +116,12 @@ export async function POST(request: NextRequest) {
     if (deadline?.aborted) {
       return apiError('UPSTREAM_ERROR', 504, 'Upstream asset download timed out');
     }
+    // A fixed message: the caller can act on "it failed", and the exception
+    // underneath is undici's or the DNS layer's, which would hand a caller
+    // internal hostnames and addresses this route exists to keep from them. The
+    // detail is in the log above, where an operator reads it.
     log.error(`Proxy media failed [url="${url?.substring(0, 100) ?? 'unknown'}"]:`, error);
-    return apiError('INTERNAL_ERROR', 500, error instanceof Error ? error.message : String(error));
+    return apiError('INTERNAL_ERROR', 500, 'Failed to load the media');
   } finally {
     // The response bytes (if any) are already fully in memory here, so tear the
     // pool down immediately instead of draining it. `close()` waits for

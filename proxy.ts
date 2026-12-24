@@ -6,7 +6,9 @@ import {
 } from '@/lib/config/provider-migration';
 import { verifyAccessTokenEdge } from '@/lib/server/access-token-edge';
 import { hostAccountsEnabled } from '@/lib/server/accounts/enabled';
-import { ACCOUNT_SESSION_COOKIE, verifyAccountSession } from '@/lib/server/accounts/session';
+import { ACCOUNT_SESSION_COOKIE } from '@/lib/server/accounts/session';
+import { verifyLiveAccountSession } from '@/lib/server/accounts/verify-live';
+import { buildFixerTarget, fixerForwardHeaders } from '@/lib/server/fixer-proxy';
 import {
   anonymousOwnerForNavigation,
   type NavigationIdentity,
@@ -53,9 +55,18 @@ function isPublicAccountPath(pathname: string): boolean {
   );
 }
 
-/** Whether the request carries a valid account session (see `lib/server/accounts/session.ts`). */
-function hasAccountSession(request: NextRequest): boolean {
-  return verifyAccountSession(request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value) !== null;
+/**
+ * Whether the request carries a session the account still honours: an authentic
+ * cookie whose version matches `maic_account.session_version`
+ * (`lib/server/accounts/verify-live.ts`). The database round trip is what makes
+ * signing out and changing the password revoke the cookies already issued; it
+ * only happens for requests that actually carry a cookie, and an unreachable
+ * database answers "no".
+ */
+function hasAccountSession(request: NextRequest): Promise<boolean> {
+  return verifyLiveAccountSession(request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value).then(
+    (session) => session !== null,
+  );
 }
 
 /** Send a signed-out browser to the sign-in page, and back here afterwards. */
@@ -89,7 +100,7 @@ export async function proxy(request: NextRequest) {
   if (pathname === '/fixer' || pathname.startsWith('/fixer/')) {
     if (accounts) {
       // 账号制：错题集只对登录用户开放（工作区侧栏里的入口也只在登录后出现）。
-      if (!hasAccountSession(request)) return redirectToLogin(request, '/fixer');
+      if (!(await hasAccountSession(request))) return redirectToLogin(request, '/fixer');
     } else {
       const fixerCode = process.env.ACCESS_CODE;
       const token = request.cookies.get('openmaic_access')?.value;
@@ -100,12 +111,12 @@ export async function proxy(request: NextRequest) {
       }
     }
     // 去掉 /fixer 前缀后原样转给 fixer；fixer 的 ACCESS_CODE 由服务端注入，
-    // 浏览器永远不需要知道它（顺带也避免它出现在 URL/日志里）。
-    const target = pathname === '/fixer' ? '/' : pathname.slice('/fixer'.length) || '/';
-    const dest = new URL(target + request.nextUrl.search, 'http://host.docker.internal:8801');
-    const headers = new Headers(request.headers);
-    headers.set('X-Access-Code', process.env.FIXER_ACCESS_CODE ?? '');
-    headers.delete('host');
+    // 浏览器永远不需要知道它（顺带也避免它出现在 URL/日志里）。目标主机由
+    // lib/server/fixer-proxy.ts 决定而不是由路径拼出来：还原不出 fixer 上的一个
+    // 路径时答 400，不把请求（连同 access code）发到别处去。
+    const dest = buildFixerTarget(pathname, request.nextUrl.search);
+    if (!dest) return new NextResponse(null, { status: 400 });
+    const headers = fixerForwardHeaders(request.headers, process.env.FIXER_ACCESS_CODE);
     return NextResponse.rewrite(dest, { request: { headers } });
   }
 
@@ -142,7 +153,7 @@ export async function proxy(request: NextRequest) {
   // falling through to it would let everybody in.
   if (accounts) {
     if (isPublicAccountPath(pathname)) return forward();
-    if (hasAccountSession(request)) return forward();
+    if (await hasAccountSession(request)) return forward();
     if (pathname.startsWith('/api/')) {
       return apiError(pathname, 401, 'UNAUTHENTICATED', 'Sign in required');
     }

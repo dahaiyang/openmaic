@@ -23,6 +23,17 @@ services:
       service: postgres
     ports:
       - '127.0.0.1:${OPENMAIC_DB_PORT:-5432}:5432'
+    # The extended definition puts the database on the internal `db` network,
+    # which has no route to the host; here the point is the published port
+    # above, so this project's copy is on the default network as well. There is
+    # no other service in this project to be isolated from.
+    networks:
+      - default
+
+networks:
+  # Declared because the extended service names it; see docker-compose.yml.
+  db:
+    internal: true
 
 volumes:
   openmaic-postgres:
