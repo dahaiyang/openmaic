@@ -5,10 +5,12 @@
 import { request as httpRequest } from 'node:http';
 import type { ServerResponse } from 'node:http';
 
+import { Value } from 'typebox/value';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { operations } from '@/runtime/contract';
 import {
+  createRuntimeClient,
   encodePrincipal,
   readFrames,
   type GenerationStreamFrame,
@@ -79,6 +81,23 @@ function send(base: string, path: string, init: RequestInit = {}) {
   if (!headers.has('authorization')) headers.set('authorization', `Bearer ${TOKEN}`);
   return fetch(base + path, { ...init, headers });
 }
+
+/** The answer to a body of `length` bytes that is announced and never sent. */
+const declare = (base: string, method: string, path: string, length: number) =>
+  new Promise<number>((resolve, reject) => {
+    const headers = {
+      authorization: `Bearer ${TOKEN}`,
+      'idempotency-key': 'k',
+      'content-length': length,
+    };
+    const req = httpRequest(base + path, { method, headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode!);
+      req.destroy();
+    });
+    req.on('error', reject);
+    req.flushHeaders();
+  });
 
 describe('a command request', () => {
   const start = vi.fn(async (context: RuntimeRequestContext<'startGeneration'>) =>
@@ -157,26 +176,7 @@ describe('a command request', () => {
 
   it('answers 413 for a declared length over the limit, before the body arrives', async () => {
     const base = await serve({ startGeneration: start });
-    const status = await new Promise<number>((resolve, reject) => {
-      const req = httpRequest(
-        `${base}/v1/generations`,
-        {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${TOKEN}`,
-            'idempotency-key': 'k',
-            'content-length': MAX_START_BODY_BYTES + 1,
-          },
-        },
-        (res) => {
-          res.resume();
-          resolve(res.statusCode!);
-          req.destroy();
-        },
-      );
-      req.on('error', reject);
-      req.flushHeaders();
-    });
+    const status = await declare(base, 'POST', '/v1/generations', MAX_START_BODY_BYTES + 1);
     expect(status).toBe(413);
   });
 
@@ -227,6 +227,47 @@ describe('a command request', () => {
     const response = await post(base, JSON.stringify({ requirement: 'Teach' }));
     expect(response.headers.get('retry-after')).toBe('9');
     expect(await response.json()).toEqual({ error: { code: 'QUOTA', message: 'Later' } });
+  });
+});
+
+describe('raw bytes', () => {
+  const PART = '/v1/materials/m1/parts/3';
+  const LIMIT = operations.putMaterialPart.maxBodyBytes;
+  const put = vi.fn(async ({ body, params }: RuntimeRequestContext<'putMaterialPart'>) =>
+    json<'putMaterialPart'>(200, {
+      number: Number(params.number),
+      bytes: body.byteLength,
+      sha256: body.toString('hex', 0, 4),
+    }),
+  );
+
+  it('reach the handler of a PUT as they were sent, up to the limit', async () => {
+    const base = await serve({ putMaterialPart: put });
+    // Neither text nor JSON, whatever the request says it is.
+    const bytes = new Uint8Array(LIMIT).fill(0xff);
+    bytes[1] = 0;
+    const headers = { 'content-type': 'application/json' };
+    const response = await send(base, PART, { method: 'PUT', body: bytes, headers });
+    expect(await response.json()).toEqual({ number: 3, bytes: LIMIT, sha256: 'ff00ffff' });
+    expect(await declare(base, 'PUT', PART, LIMIT + 1)).toBe(413);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect((await send(base, PART, { method: 'POST' })).headers.get('allow')).toBe('PUT');
+  });
+
+  it('are answered whole, with the headers of the handler', async () => {
+    const bytes = new Uint8Array([0, 255, 13, 10]);
+    const base = await serve({
+      getMaterialContent: async () => ({
+        kind: 'bytes',
+        bytes,
+        headers: new Headers({ 'content-type': 'image/png', 'cache-control': 'private, no-store' }),
+      }),
+    });
+    const response = await send(base, '/v1/materials/m1/content');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   });
 });
 
@@ -349,6 +390,28 @@ describe('a stream request', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(written).toHaveLength(length);
   });
+
+  it('follows a backlog with a comment, long before the next heartbeat', async () => {
+    const written: string[] = [];
+    const res = {
+      writeHead: () => res,
+      flushHeaders: () => undefined,
+      write: (chunk: string) => written.push(chunk) > 0,
+      end: () => res,
+    } as unknown as ServerResponse;
+    const stop = new AbortController();
+    const backlog = (async function* (): AsyncGenerator<Item> {
+      yield event(1);
+      yield { frame: { type: 'caught_up', from: 0, seq: 1 } };
+      await new Promise((resolve) => stop.signal.addEventListener('abort', resolve));
+    })();
+    const sent = sendSse(res, backlog, stop.signal);
+    await vi.waitFor(() => expect(written).toHaveLength(3), UNTIL);
+    expect(written[1]).toContain('caught_up');
+    expect(written[2]).toBe(': ping\n\n');
+    stop.abort();
+    await sent;
+  });
 });
 
 describe('readFrames', () => {
@@ -383,5 +446,143 @@ describe('readFrames', () => {
       break;
     }
     expect(cancel).toHaveBeenCalled();
+  });
+});
+
+describe('project study transport', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const key = '00000000-0000-4000-8000-000000000002';
+
+  it.each(['guidedProject', 'rolePlay'])(
+    'reads a %s snapshot without a workspace',
+    async (kind) => {
+      const snapshot = {
+        seq: 2,
+        view: {
+          id,
+          revision: 2,
+          title: 'Practice',
+          actions: ['chat'],
+          busy: false,
+          reportAvailable: false,
+          state: {
+            status: 'learning',
+            position: { milestoneIndex: 0, stageIndex: 0, milestoneId: null },
+          },
+          stage: { kind },
+          role: kind === 'rolePlay' ? 'customer' : 'mentor',
+          messages: [],
+          decisions: [],
+          questions: [],
+        },
+      };
+      expect(Value.Check(operations.getPblStudy.response.schema, snapshot)).toBe(true);
+      const baseUrl = await serve({ getPblStudy: async () => json<'getPblStudy'>(200, snapshot) });
+      const client = createRuntimeClient({ baseUrl, token: TOKEN });
+      expect(await client.getPblStudy({ id })).toEqual(snapshot);
+    },
+  );
+
+  it('round-trips a revisioned action, the initial board and a typed refusal', async () => {
+    const baseUrl = await serve({
+      evaluatePblStudy: async ({ params, body, idempotencyKey }) =>
+        json<'evaluatePblStudy'>(202, {
+          idempotencyKey,
+          duplicate: false,
+          seq: body.revision + 1,
+          resource: { type: 'pbl_study', id: params.id! },
+        }),
+      getPblBoard: async ({ query }) =>
+        json<'getPblBoard'>(200, {
+          whiteboard: null,
+          lastSeq: query.seq === -1 ? null : query.seq,
+        }),
+      savePblStudy: async () => ({
+        kind: 'error',
+        status: 409,
+        error: {
+          code: 'SANDBOX_CONFLICT',
+          message: 'File changed.',
+          reason: 'WORKSPACE_FILE_CONFLICT',
+        },
+      }),
+    });
+    const client = createRuntimeClient({ baseUrl, token: TOKEN });
+    await expect(
+      client.evaluatePblStudy({ id, idempotencyKey: key, body: { revision: 4 } }),
+    ).resolves.toEqual({
+      idempotencyKey: key,
+      duplicate: false,
+      seq: 5,
+      resource: { type: 'pbl_study', id },
+    });
+    await expect(client.getPblBoard({ id, boardSession: 'initial', seq: -1 })).resolves.toEqual({
+      whiteboard: null,
+      lastSeq: null,
+    });
+    await expect(
+      client.getPblBoard({ id, boardSession: 'initial', seq: -2 }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      client.savePblStudy({
+        id,
+        idempotencyKey: id,
+        body: { revision: 5, path: 'main.py', text: '', expectedHash: 'a'.repeat(64) },
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'SANDBOX_CONFLICT',
+      reason: 'WORKSPACE_FILE_CONFLICT',
+    });
+  });
+
+  it('never dispatches a command with a missing key or a mismatched payload', async () => {
+    const handler = vi.fn(async () => refuse(409, 'UNEXPECTED', 'Unexpected invocation'));
+    const baseUrl = await serve({
+      evaluatePblStudy: handler,
+      openPblStudy: handler,
+      createPblSample: handler,
+    });
+    const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+      fetch(baseUrl + '/v1/pbl-studies' + path, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + TOKEN,
+          'content-type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify(body),
+      });
+    expect((await post('/' + id + '/evaluate', { revision: 3 })).status).toBe(400);
+    expect(
+      (
+        await post(
+          '/' + id + '/evaluate',
+          { revision: 3, type: 'next' },
+          { 'idempotency-key': key },
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await post(
+          '',
+          { courseId: 'c', sceneId: 's', ownerId: 'other' },
+          { 'idempotency-key': key },
+        )
+      ).status,
+    ).toBe(400);
+    const sample = { id: 'pbl-' + id, project: { id: 'sample', version: '1' } };
+    expect(Value.Check(operations.createPblSample.body, sample)).toBe(true);
+    const hash = 'a'.repeat(64);
+    for (const binding of [
+      { assetId: 'asset' },
+      { assetId: 'asset', checksum: hash },
+      { packageId: hash },
+    ]) {
+      const body = { ...sample, project: { ...sample.project, ...binding } };
+      expect((await post('/samples', body, { 'idempotency-key': key })).status).toBe(400);
+    }
+    expect(handler).not.toHaveBeenCalled();
   });
 });

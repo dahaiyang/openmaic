@@ -14,9 +14,11 @@ import {
   provision,
   save,
   space,
+  UNUSED_HOME,
   type Options,
 } from './files';
-import { connection, init, retire, start, stop, version } from './server';
+import { platform } from './platform';
+import { discard, init, retire, start, stop, transport, version } from './server';
 
 function offline(root: string, options: Options) {
   check(
@@ -42,6 +44,7 @@ function copyTree(source: string, destination: string) {
 function coldCopy(options: Options, source: string, destination: string) {
   const parent = dirname(destination);
   privatePath(parent, true);
+  platform.checkAccess(parent);
   check(
     !exists(destination) && !destination.startsWith(source + sep),
     'Choose a new backup or restore destination.',
@@ -75,24 +78,30 @@ async function prepare(options: Options, mode: Mode) {
   version(bin);
   if (mode !== 'open') {
     check(
-      fs.readdirSync(home).every((name) => name === 'manager.lock'),
+      fs.readdirSync(home).every((name) => UNUSED_HOME.includes(name)),
       'Create or restore requires an empty managed home.',
     );
     if (mode === 'create') {
       const ctype = locale();
-      fs.mkdirSync(stage, { mode: 0o700 });
-      provision(stage, options);
-      await init(bin, stage, ctype);
-      const cluster = credentials(stage, options, ctype);
-      const server = await start(options, cluster, true);
-      await stop(options, server);
-      save(cluster);
-      checkTree(stage);
+      try {
+        fs.mkdirSync(stage, { mode: 0o700 });
+        provision(stage, options);
+        await init(bin, stage, ctype);
+        const cluster = credentials(stage, options, ctype);
+        const server = await start(options, cluster, true);
+        await stop(options, server);
+        save(cluster);
+        checkTree(stage);
+      } catch (e) {
+        // Nothing was stored yet. Let the next start begin again.
+        discard(options, stage);
+        throw e;
+      }
     } else {
       coldCopy(options, mode.restoreFrom, stage);
     }
     check(!exists(root), 'Instance already exists.');
-    fs.renameSync(stage, root);
+    await platform.rename(stage, root);
   }
   const cluster = inspect(root, options);
   checkTree(root);
@@ -118,7 +127,7 @@ export async function openInstance(
     let closing: Promise<void> | undefined;
     return {
       directory: root,
-      databaseUrl: connection(server.socket, app),
+      databaseUrl: transport.url(server, app),
       instanceSecret: secret,
       stop() {
         return (closing ??= stop(options, server)

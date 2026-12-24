@@ -24,7 +24,7 @@ runtime/
 │   ├── local-owner.ts  Who the local token acts as
 │   ├── config.ts    Listen address, port, connection file
 │   └── connection-file.ts
-├── handlers/        One module per resource (capabilities, generations, courses, folders, sessions, notifications)
+├── handlers/        One module per resource (capabilities, generations, courses, folders, sessions, materials, notifications)
 └── contract/        The public contract: TypeBox schemas → OpenAPI + TypeScript SDK
     ├── schema/      One module per area
     ├── routes.ts    Every operation: method, path, parameters, body, answer
@@ -192,16 +192,16 @@ defines but no handler serves yet answer `501 NOT_IMPLEMENTED`, and
 ## The contract
 
 Each business area is a resource: `generations`, `courses`, `folders`,
-`sessions`. They follow the same pattern:
+`sessions`, `materials` with `material-folders`. They follow the same pattern:
 
 | Operation | Shape |
 | --- | --- |
 | `GET /v1/capabilities` | Contract and runtime versions, enabled features, the caller's principal |
 | Commands | One `POST` per action, each with its own body schema. Every command takes an `Idempotency-Key` header: a key is accepted once, and repeating it answers the original receipt with `duplicate: true`. All commands answer the same `CommandReceipt` (`idempotencyKey`, `duplicate`, `resource`, `seq`, `state`) |
-| `GET /v1/{resource}` | A list: the active generations and the limits on them, the courses and the conversations in pages, all folders |
+| `GET /v1/{resource}` | A list: the active generations and the limits on them, the courses, the conversations and the materials in pages, all folders |
 | `GET /v1/{resource}/{id}/snapshot` | The current state, with its sequence number. A folder has none: the list holds all there is |
 | `GET /v1/{resource}/{id}/events?afterSeq=N` | Only for a resource whose changes are events of their own (`generations`, `sessions`). Server-sent events after `N`, a `caught_up` frame, then live events. A cursor behind compacted events gets a `resync` frame |
-| `GET /v1/notifications?afterSeq=N` | One stream per client. It says only which resource changed (`type` + `id`) and its latest `seq`: generations, courses, folders and conversations. With `tail=true` instead of a cursor it skips the backlog |
+| `GET /v1/notifications?afterSeq=N` | One stream per client. It says only which resource changed (`type` + `id`) and its latest `seq`: generations, courses, folders, conversations, materials and material folders. With `tail=true` instead of a cursor it skips the backlog |
 
 Errors are `{ "error": { "code", "message" } }` with a stable `code`.
 
@@ -215,7 +215,8 @@ is recorded in the transaction that applies the command: in `runtime_commands`,
 which every resource shares, or for generations in `generation_run_commands`.
 
 **Bodies.** At most 1 MiB for a command on a generation and for a message, 64 KiB
-for every other one; the limit applies while the body is read (`413`). A body that is not JSON or does
+for every other one; the limit applies while the body is read (`413`). A `PUT`
+carries raw bytes instead of JSON, at most 8 MiB. Any other body that is not JSON or does
 not match the schema answers `400` and says where, not what it held.
 
 **Streams.** `Last-Event-ID` (a reconnecting `EventSource`) wins over
@@ -223,7 +224,8 @@ not match the schema answers `400` and says where, not what it held.
 frame is read from the database only when the client took the ones before. An
 owner may hold as many streams as `OPENMAIC_GENERATION_RUN_STREAMS_PER_OWNER`
 allows per process; one more answers `429 TOO_MANY_STREAMS` with
-`Retry-After`. A comment every 25 seconds keeps an idle stream open. When the
+`Retry-After`. A comment every 25 seconds keeps an idle stream open, and one follows a
+backlog, whose end WebKit would otherwise hold back until then. When the
 runtime stops, it ends the open streams at once, and a client goes on from its
 last `seq` when the runtime is back. Other open requests get up to 10 seconds.
 
@@ -250,7 +252,8 @@ other: the resource is named, and is gone when the client reads it. Courses the
 host adds to a library are not the owner's and are never named.
 
 Every write of an owner (`OwnerTransaction`) and every claim wakes the owner's
-streams when it commits, and so does a run that changes a conversation's summary;
+streams when it commits, and so does a run that changes a conversation's summary
+and the processing of a material when it begins and ends;
 a poll every 5 seconds covers what wakes none. A stream
 reads at most four times a second, so an agent that writes page after page
 costs no more than that.
@@ -259,7 +262,7 @@ costs no more than that.
 (`400`), and a repeated one is refused. One the operation does not have is
 ignored.
 
-**Refusals of an owner.** Every course, folder and conversation command answers
+**Refusals of an owner.** Every course, folder, conversation and material command answers
 `403 OWNER_RETIRED` for an anonymous owner that was claimed into an account, with
 the `Set-Cookie` that drops that identity, and `503 OWNER_BUSY` with
 `Retry-After` while a claim, or another change of the same rows, runs.
@@ -341,9 +344,9 @@ where `OPENMAIC_AGENT_RUNTIME_ENABLED` is on; elsewhere its operations answer
 part of it: they answer `404`, like a missing one, and are never listed or named.
 
 - **The log is the conversation.** Messages, tool calls and questions are events.
-  The list and the snapshot hold only the state. Through this contract the first
-  message is always an event too; a conversation started with text alone in the
-  web app has it in the `prompt` of its `session_start`.
+  The list and the snapshot hold only the state. The first message is an event
+  too, except in a conversation older than this contract that was started with
+  text alone: it has it in the `prompt` of its `session_start`.
 - **`seq`.** All of them are positions in the log. The snapshot's is its end. A
   list entry's and a notification's is the last `session_updated` event, written
   in the transaction that changed the status, the title, the open question, a
@@ -358,11 +361,35 @@ part of it: they answer `404`, like a missing one, and are never listed or named
 - **A stream ends** when the owner no longer has the conversation: a deletion
   ends it after the event that says so, a claim of the owner without one. The
   client's next request answers `404`.
+- **The workbench** reads the snapshot for the state, and the log from the start
+  for the transcript (`lib/workbench/session-events.ts`). When its stream drops
+  it goes on from the last event it had.
 - **Checks before the transaction.** The models, the skill and the course are
   looked up before it, and their refusal is thrown in it, after the key: a
   repeated key answers its receipt whatever they say by then. Courses follow
   `lib/server/courses/access.ts`. The host is asked last
   (`authorizeSessionTurn`), and not at all for a key that was accepted.
+
+### Materials in the contract
+
+The `materials` resource is the owner's library (`lib/server/materials/**`).
+Material folders are not the course folders.
+
+- **An upload** is a command that registers the file, a `PUT` for each part and a
+  command that completes it. Parts are 8 MiB, except the last, come in any order,
+  and one sent again takes the place of the one before. The snapshot lists the
+  parts received with their SHA-256, so a client goes on after a lost connection,
+  or after a restart of either side, with the parts that are missing. It also
+  says when an upload that is never completed is given up.
+- **What was read** is told once processing is `done`: `textChars`, `pageCount` for
+  a file with pages, and `parsedLocally` when the configured service failed and the
+  built-in parser stood in for it. An older material may lack them.
+- **`seq`** is raised by the database with every change a reader sees, whoever
+  makes it. A folder from before they were counted starts at 0.
+- **Content** is sent by the Runtime itself, whole and without ranges, with the
+  headers of the library's download route: images, audio and video can be shown
+  in place, anything else is a download. An image found in a material has an id
+  of its own and is read as the content of that id.
 
 ### Generation runs in the contract
 

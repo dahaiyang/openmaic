@@ -117,6 +117,13 @@ const SHIPPED: readonly (readonly [
     'ee75e9d5cd1e893975386a6ee4cfbcac47db7a92f9a68765ca3391d28b7001d8',
   ],
   [
+    'owner-material',
+    6,
+    'revision',
+    true,
+    '527518fcf52b08ca2991cc9e4cb0b9c9469505f8ccbab75b299881c57170c870',
+  ],
+  [
     'asset',
     1,
     'baseline',
@@ -178,6 +185,13 @@ const SHIPPED: readonly (readonly [
     'baseline',
     false,
     'a4435a15813d1d1f4682e210c7a88035d71fd15efe26dc9a9ac3578d68201d66',
+  ],
+  [
+    'plan-account-sign-ins',
+    1,
+    'baseline',
+    true,
+    '386bd0f52be4d39f64970194a0e45b339a9d480c7f5a7b0b828756434c54dc8d',
   ],
   [
     'agent-session',

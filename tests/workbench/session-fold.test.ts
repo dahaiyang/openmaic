@@ -43,7 +43,6 @@ const blankFold: WorkbenchFold = {
   pages: {},
   chat: [],
   libraryRevision: 0,
-  materialLibraryRevision: 0,
   stageLinkStageIds: [],
   touchedStageIds: [],
   runCourseStageIds: [],
@@ -446,7 +445,7 @@ describe('lifecycle events', () => {
     expect(state.stageId).toBeNull();
   });
 
-  it('library_changed of the material library counts on its own counter, never the course tree’s', () => {
+  it('library_changed of the material library never counts as a change of the course tree', () => {
     let state = foldAll([ev('session_start', { prompt: 'p' })]);
     state = foldEvent(
       state,
@@ -461,15 +460,12 @@ describe('lifecycle events', () => {
         folderId: null,
       }),
     );
-    expect(state.materialLibraryRevision).toBe(2);
     expect(state.libraryRevision).toBe(0);
     expect(state.stageLinkStageIds).toEqual([]);
-    // A course write leaves the material counter alone.
     state = foldEvent(
       state,
       ev('library_changed', { change: 'stage_created', stageId: 'stage-day-1', title: 'Day 1' }),
     );
-    expect(state.materialLibraryRevision).toBe(2);
     expect(state.libraryRevision).toBe(1);
     expect(contentOf(state).map((n) => n.kind)).toEqual(['user']);
   });
@@ -1576,6 +1572,26 @@ describe('user_question (the ask_user card)', () => {
       ev('session_end', { status: 'cancelled' }),
     ]);
     expect(cancelled.chat.find((n) => n.kind === 'question')?.questionAnswered).toBeUndefined();
+  });
+
+  it('marks the question the countdown answered, from the record of the answer', () => {
+    const asked = question({ question: 'Build it?', options: [{ id: 'go', label: 'Go' }] });
+    const answered = (questionAnswer?: unknown) =>
+      foldAll([asked, ev('user_message', { text: 'Go', questionAnswer })]).chat.find(
+        (n) => n.kind === 'question',
+      );
+    const auto = { questionSeq: asked.id, source: 'auto_confirm', optionIds: ['go'] };
+    expect(answered(auto)).toMatchObject({ questionAnswered: true, questionAutoConfirmed: true });
+    for (const other of [
+      { ...auto, source: 'option' },
+      { ...auto, questionSeq: asked.id + 100 },
+      undefined,
+      'auto_confirm',
+    ]) {
+      const card = answered(other);
+      expect(card?.questionAnswered).toBe(true);
+      expect(card).not.toHaveProperty('questionAutoConfirmed');
+    }
   });
 
   it('a re-emitted identical question keeps ONE live card', () => {

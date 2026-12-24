@@ -2,7 +2,7 @@
 
 /**
  * Workbench session store — the browser's fold over a PR1 agent-runtime job's
- * durable event log (`/api/agent/sessions/:id/events`).
+ * durable event log (`/api/v1/sessions/:id/events`).
  *
  * Ported from the spike's `lib/workbench/session-store.ts` and adapted to the
  * PR1 control plane: the event shapes are the runner's (`PersistedEvent` in
@@ -37,6 +37,7 @@ import {
 } from '@/lib/i18n/workbench';
 import { parseElementRefs, type ElementRef } from './element-refs';
 import { parseCourseRefs, type CourseRef } from './course-refs';
+import { questionSeqOf } from './question-answer';
 import { appendCourseSighting, courseSightingsOf } from './run-courses';
 import {
   isWorkbenchMaterialMime,
@@ -44,6 +45,8 @@ import {
   resolveWorkbenchMaterialMime,
 } from './material-upload-policy';
 import { fetchMaterialPolicy, type MaterialPolicy } from '@/lib/generation-run-client/api';
+import { uploadMaterialFile } from '@/lib/workbench/material-upload';
+import { RuntimeApiError, type MaterialSnapshot } from '@/runtime/contract/generated/sdk';
 
 export type ChatNodeKind =
   | 'user'
@@ -254,6 +257,12 @@ export interface ChatNode {
    */
   questionAnswered?: boolean;
   /**
+   * Question cards only: the form's countdown sent the recommended option, not
+   * the user. From the answer's own record (`user_message.data.questionAnswer`),
+   * so every browser says the same.
+   */
+  questionAutoConfirmed?: true;
+  /**
    * User, assistant and question nodes: the timestamp of the event that drew them. The
    * request preview places the conversation's own moments (the request, the
    * plan question, its answer) on the same clock as the tool cards.
@@ -371,15 +380,6 @@ export interface WorkbenchFold {
    * diff would be state that can go stale in a way the list cannot.
    */
   libraryRevision: number;
-  /**
-   * The same counter for the owner's MATERIAL library: bumped by a
-   * `library_changed` whose `library` is `materials` (a folder created or
-   * renamed, materials moved or renamed, an extraction started or settled).
-   * What lists materials -- the composer's picker and `@` -- refetches on an
-   * increase. Course writes never bump it, and material writes never bump
-   * `libraryRevision`, so neither list refetches for the other's changes.
-   */
-  materialLibraryRevision: number;
   /**
    * Stage ids seen in `stage_link` events (legacy `course_link` accepted on
    * replay), in first-seen order. The workspace records how many came from the
@@ -557,7 +557,6 @@ export interface WorkbenchState extends WorkbenchSessionState {
   setReplaying: (replaying: boolean) => void;
   /** Atomically closes replay and records its stage-link navigation baseline. */
   finishReplay: () => void;
-  setError: (error: string | null) => void;
   setSessionPrompt: (prompt: string | null) => void;
   /**
    * The rename's optimistic write, and its rollback: the caller sets the new
@@ -652,7 +651,6 @@ export function createInitialSessionState(): WorkbenchSessionState {
     pages: {},
     chat: [],
     libraryRevision: 0,
-    materialLibraryRevision: 0,
     stageLinkStageIds: [],
     touchedStageIds: [],
     runCourseStageIds: [],
@@ -884,13 +882,27 @@ function settleStreamingThinking(chat: ChatNode[], ts: number): ChatNode[] {
  * replay agree with the live session: a historical card is already answered
  * when it is first painted, so it never flashes as clickable.
  */
-function answerOpenQuestions(chat: ChatNode[], answerText: unknown): ChatNode[] {
+function answerOpenQuestions(
+  chat: ChatNode[],
+  answerText: unknown,
+  questionAnswer?: unknown,
+): ChatNode[] {
   // A textless user event is an implicit material attachment. It stays queued
   // behind ask_user and must not make the durable question look answered.
   if (!String(answerText ?? '').trim()) return chat;
   if (!chat.some((n) => n.kind === 'question' && !n.questionAnswered)) return chat;
+  const answer = questionAnswer as { questionSeq?: unknown; source?: unknown } | null | undefined;
+  const autoConfirmed = answer?.source === 'auto_confirm' ? answer.questionSeq : undefined;
   return chat.map((n) =>
-    n.kind === 'question' && !n.questionAnswered ? { ...n, questionAnswered: true } : n,
+    n.kind === 'question' && !n.questionAnswered
+      ? {
+          ...n,
+          questionAnswered: true,
+          ...(autoConfirmed !== undefined && questionSeqOf(n.key) === autoConfirmed
+            ? { questionAutoConfirmed: true as const }
+            : {}),
+        }
+      : n,
   );
 }
 
@@ -1281,7 +1293,7 @@ export function foldEvent(state: WorkbenchFold, event: WorkbenchEvent): Workbenc
       // session-level list of what the conversation is "about".
       const courseRefs = parseCourseRefs(data.courseRefs);
       next.chat = [
-        ...answerOpenQuestions(state.chat, messageText),
+        ...answerOpenQuestions(state.chat, messageText, data.questionAnswer),
         {
           key,
           kind: 'user',
@@ -1836,12 +1848,9 @@ export function foldEvent(state: WorkbenchFold, event: WorkbenchEvent): Workbenc
       break;
     }
     case 'library_changed': {
-      // A material-library write is not a course-library write: it bumps its
-      // own counter and stops here (it names no stage to sight).
-      if (data.library === 'materials') {
-        next.materialLibraryRevision = state.materialLibraryRevision + 1;
-        break;
-      }
+      // A material-library write is not a course-library write (it names no
+      // stage to sight): what lists materials follows the notifications.
+      if (data.library === 'materials') break;
       // A stage or folder write landed. The workspace's tree cannot know from
       // here WHAT it should look like — only that what it is showing predates a
       // write — so the fold counts the write and the shell refetches the
@@ -2142,7 +2151,6 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
       replaying: false,
       replayedStageLinkCount: state.stageLinkStageIds.length,
     })),
-  setError: (error) => set({ error }),
   setSessionPrompt: (sessionPrompt) => set({ sessionPrompt }),
   setSessionTitle: (sessionTitle) =>
     set((state) => ({
@@ -2258,7 +2266,6 @@ export class WorkbenchMaterialUploadError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly requestId?: string,
     readonly maxBytes?: number,
   ) {
     super(message);
@@ -2334,64 +2341,6 @@ async function workbenchMaterialPolicy(): Promise<MaterialPolicy | undefined> {
   }
 }
 
-/** A finished `POST /api/materials`: its status, request id and parsed body. */
-interface MaterialPostAnswer {
-  readonly ok: boolean;
-  readonly status: number;
-  readonly requestId?: string;
-  readonly body: unknown;
-}
-
-/**
- * Send the bytes. With `onProgress`, through XMLHttpRequest -- fetch reports
- * no upload progress -- calling it with the share of the bytes sent (0 to 1).
- */
-function postMaterialBytes(
-  file: File,
-  headers: Record<string, string>,
-  onProgress?: (sent: number) => void,
-): Promise<MaterialPostAnswer> {
-  const url = '/api/materials?scope=library';
-  if (onProgress && typeof XMLHttpRequest !== 'undefined') {
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', url);
-      for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
-      };
-      xhr.onload = () => {
-        let body: unknown = {};
-        try {
-          body = JSON.parse(xhr.responseText);
-        } catch {
-          body = {};
-        }
-        resolve({
-          ok: xhr.status >= 200 && xhr.status < 300,
-          status: xhr.status,
-          requestId: xhr.getResponseHeader('x-request-id') ?? undefined,
-          body,
-        });
-      };
-      xhr.onerror = () => reject(new TypeError('Failed to upload the material'));
-      xhr.send(file);
-    });
-  }
-  return fetch(url, {
-    method: 'POST',
-    headers,
-    body: file,
-    // Required by undici for streaming bodies; harmless otherwise.
-    duplex: 'half',
-  } as RequestInit).then(async (res) => ({
-    ok: res.ok,
-    status: res.status,
-    requestId: res.headers.get('x-request-id') ?? undefined,
-    body: await res.json().catch(() => ({})),
-  }));
-}
-
 /**
  * Upload one file into the caller's durable material library. `onProgress`
  * hears the share of its bytes sent, 0 to 1.
@@ -2407,7 +2356,7 @@ export async function uploadWorkbenchMaterial(
     mimeType: file.type,
     fileName: file.name,
   });
-  // The route rejects an unsupported type (415) before it applies a size cap;
+  // The server refuses an unsupported type (415) before it applies a size cap;
   // leave those to it so the user is told the format, not the size, is wrong.
   const policy = isWorkbenchMaterialMime(mimeType) ? await workbenchMaterialPolicy() : undefined;
   const maxBytes = MEDIA_MIME_TYPES.includes(mimeType)
@@ -2419,53 +2368,20 @@ export async function uploadWorkbenchMaterial(
     maxBytes > 0 &&
     file.size > maxBytes
   ) {
-    throw new WorkbenchMaterialUploadError(
-      `upload exceeds ${maxBytes} bytes`,
-      413,
-      undefined,
-      maxBytes,
-    );
+    throw new WorkbenchMaterialUploadError(`upload exceeds ${maxBytes} bytes`, 413, maxBytes);
   }
-  // A session extracts what it binds itself: the library's own extraction
-  // (for classic generation) is not started for it.
-  const res = await postMaterialBytes(
-    file,
-    {
-      'content-type': mimeType || 'application/octet-stream',
-      'x-material-filename': encodeURIComponent(file.name),
-    },
-    onProgress,
-  );
-  const body = (res.body ?? {}) as {
-    materialId?: string;
-    originalName?: string;
-    bytes?: number;
-    mime?: string;
-    extraction?: { status?: WorkbenchMaterial['extractionStatus'] };
-    error?: string;
-    message?: string;
-    maxBytes?: unknown;
-  };
-  if (!res.ok || !body.materialId) {
-    const requestId = res.requestId;
-    const message = body.message ?? body.error ?? `POST /api/materials -> ${res.status}`;
-    throw new WorkbenchMaterialUploadError(
-      requestId ? `${message} [requestId=${requestId}]` : message,
-      res.status,
-      requestId,
-      typeof body.maxBytes === 'number' && Number.isFinite(body.maxBytes) && body.maxBytes > 0
-        ? body.maxBytes
-        : undefined,
-    );
+  let stored: MaterialSnapshot;
+  try {
+    stored = await uploadMaterialFile(file, { mimeType, onProgress });
+  } catch (error) {
+    if (!(error instanceof RuntimeApiError)) throw error;
+    throw new WorkbenchMaterialUploadError(error.message, error.status);
   }
-  // Prefer the server's echo; fall back to the locally resolved MIME (never
-  // the raw browser value, which may be the generic Office container).
-  const recordMime = body.mime || mimeType || file.type;
   return {
-    materialId: body.materialId,
-    name: body.originalName ?? file.name,
-    bytes: body.bytes ?? file.size,
-    ...(recordMime ? { mimeType: recordMime } : {}),
-    ...(body.extraction?.status ? { extractionStatus: body.extraction.status } : {}),
+    materialId: stored.id,
+    name: stored.originalName ?? file.name,
+    bytes: stored.bytes,
+    mimeType: stored.mimeType,
+    extractionStatus: stored.processing,
   };
 }

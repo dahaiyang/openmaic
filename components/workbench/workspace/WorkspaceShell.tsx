@@ -73,10 +73,15 @@ import {
 } from '@/lib/workbench/pro-home-data';
 import { OwnerSessionClient } from '@/lib/workbench/owner-session-client';
 import { useRunningSessions } from '@/lib/workbench/running-sessions';
+import { useAgentBuildingCourse } from '@/lib/workbench/use-agent-building-course';
 import { resolveCourseChatBootstrap } from '@/lib/workbench/course-chat-bootstrap';
 import { startConversationWithFirstMessage } from '@/lib/workbench/first-message-session';
 import { createdCourseTabsToOpen } from '@/lib/workbench/created-course-tabs';
-import { isCourseReadOnly, resolveCourseAccess } from '@/lib/workbench/course-read-only';
+import {
+  isCourseReadOnly,
+  isCourseWriteLocked,
+  resolveCourseAccess,
+} from '@/lib/workbench/course-read-only';
 import { fetchStageMeta, type StageMetaResult } from '@/lib/classroom/stage-meta-client';
 import { useRouter } from 'next/navigation';
 import { draftCourseTitle } from '@/lib/workbench/draft-course-title';
@@ -759,7 +764,7 @@ function WorkspaceShellController({ initialPanes }: { readonly initialPanes: Wor
     (sessionId: string) => {
       setHomeRequest({ sessionId, requestKey: null, used: false });
       // Opening the pane is immediate, but the rail still needs a pull fallback
-      // when the owner EventSource is reconnecting or missed session_created.
+      // when the owner's event stream is reconnecting.
       loadSessions();
       setNewConversationRequested(false);
       collapse.expandChat();
@@ -827,25 +832,37 @@ function WorkspaceShellController({ initialPanes }: { readonly initialPanes: Wor
   );
 
   /**
-   * The attached chat was deleted from the rail. The URL is the only thing
-   * still holding it open, so it has to move: the session param is dropped —
-   * the course pane, its tabs, and its browser memory are independent and stay.
-   * The rail's own row is already gone optimistically; this runs only after the
-   * server confirmed the delete, so a failed delete never navigates (the row
-   * comes back and the toast explains why).
+   * The conversation exists no longer. If it is the attached one, the URL is
+   * the only thing still holding it open, so it has to move: the session param
+   * is dropped — the course pane, its tabs, and its browser memory are
+   * independent and stay. With no course open, that is home.
    */
-  const handleSessionDeleted = useCallback(
-    (sessionId: string) => {
+  const leaveSession = useCallback(
+    (sessionId: string, mode: 'push' | 'replace') => {
       forgetWorkspaceSession(sessionId);
       let attached = false;
       navigateInBackground((current) => {
         if (current.sessionId !== sessionId) return null;
         attached = true;
         return withSession(current, null);
-      }, 'push');
+      }, mode);
       if (attached) setNewConversationRequested(false);
     },
     [navigateInBackground],
+  );
+  /**
+   * Deleted from the rail, whose own row is already gone optimistically. This
+   * runs only after the server confirmed the delete, so a failed delete never
+   * navigates (the row comes back and the toast explains why).
+   */
+  const handleSessionDeleted = useCallback(
+    (sessionId: string) => leaveSession(sessionId, 'push'),
+    [leaveSession],
+  );
+  /** Deleted elsewhere, or no longer this owner's: Back must not lead to it again. */
+  const handleSessionGone = useCallback(
+    (sessionId: string) => leaveSession(sessionId, 'replace'),
+    [leaveSession],
   );
 
   /** A rail destination (the knowledge base, my courses, a host page) takes the main area. */
@@ -1664,7 +1681,7 @@ function WorkspaceShellController({ initialPanes }: { readonly initialPanes: Wor
     [detach],
   );
 
-  useWorkbenchStream(panes.sessionId);
+  useWorkbenchStream(panes.sessionId, handleSessionGone);
 
   /**
    * The empty conversation: a composer with no session behind it yet.
@@ -1874,9 +1891,10 @@ function WorkspaceShellController({ initialPanes }: { readonly initialPanes: Wor
     if (strangerHref) router.replace(strangerHref);
   }, [router, strangerHref]);
   const courseGenerating = useStageStore((s) => s.courseGenerating);
+  const agentBuilding = useAgentBuildingCourse(panes.courseId);
   const readOnlyCourse = isCourseReadOnly({
     access: courseAccess,
-    generating: courseGenerating,
+    generating: isCourseWriteLocked({ courseGenerating, agentBuilding }),
   });
   // The Edit tour's last step asks for the conversation, whichever reason it is
   // not on screen: the user's own fold, or a browsed course with none beside it.

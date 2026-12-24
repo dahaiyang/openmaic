@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { openInstance } from './postgres/instance';
 import { currentBundle } from '../runtime/bundle.mjs';
 import { check, exists, privatePath, read, type Options } from './postgres/files';
+import { platform } from './postgres/platform';
 
 interface Launch extends Options {
   mode: 'create' | 'open';
@@ -55,16 +56,6 @@ export function managedPreview(env: Partial<NodeJS.ProcessEnv>, webPort: number)
   };
 }
 
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
-  }
-}
-
 // An inconclusive probe also blocks reuse. Never terminate a PID from disk.
 function listening(port: number) {
   return new Promise<boolean>((resolve) => {
@@ -91,7 +82,7 @@ async function quiescent(dir: string, timeout: number) {
       const match = /^(?:pid-|port-(\d+)-)(\d+)$/.exec(file);
       check(match && Number(match[2]) > 1, `Unknown process record in ${dir}`);
       if (match[1]) ports.add(Number(match[1]));
-      if (alive(Number(match[2]))) live.push(Number(match[2]));
+      if (platform.alive(Number(match[2]))) live.push(Number(match[2]));
     }
     if (!live.length) {
       for (const port of ports)
@@ -112,7 +103,7 @@ async function capabilities(url: string, owner: string, signal: AbortSignal, tok
   const response = await fetch(url, {
     headers: token ? { authorization: 'Bearer ' + token } : {},
     redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+    signal,
   });
   check(response.ok, `Readiness failed (HTTP ${response.status}).`);
   const data = await response.json();
@@ -150,13 +141,15 @@ export async function supervise(options: Launch, ready: (info: Ready) => void) {
   const abort = new AbortController();
   const requestStop = () => abort.abort('stop');
   const fail = (reason: string) => abort.abort(new Error(reason));
-  const startup = setTimeout(() => fail('Startup timed out.'), options.startupMs ?? 120000);
+  // The website compiles for its first request, which takes minutes on a slow computer.
+  const startup = setTimeout(() => fail('Startup timed out.'), options.startupMs ?? 300000);
   let database: Awaited<ReturnType<typeof openInstance>> | undefined;
   let phase = 'Runtime build';
   // `launcher/child.ts`, from the build of the Runtime.
   let entry: string;
   process.on('SIGINT', requestStop);
   process.on('SIGTERM', requestStop);
+  process.on('SIGHUP', requestStop);
   process.on('disconnect', requestStop);
 
   async function wait(test: () => boolean) {
@@ -178,9 +171,11 @@ export async function supervise(options: Launch, ready: (info: Ready) => void) {
     const args = web ? [options.web, '-H', host, '-p', String(webPort)] : own ? [role] : [];
     const child = fork(file, args, {
       cwd: webDirectory,
-      detached: true,
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      execArgv: [],
+      ...platform.background,
+      // Their logs, on stderr: the standard output of `serve` is its result.
+      stdio: ['ignore', 2, 2, 'ipc'],
+      // The bundle's errors then name the source file and line.
+      execArgv: own ? ['--enable-source-maps'] : [],
       env: { ...env, OPENMAIC_ENTRY: file, NODE_OPTIONS: '--import=' + preload },
     });
     children.push(child);
@@ -320,9 +315,8 @@ export async function supervise(options: Launch, ready: (info: Ready) => void) {
   } catch (e) {
     if (abort.signal.reason !== 'stop') {
       const reason = abort.signal.reason ?? e;
-      throw new Error(
-        `Local ${phase}: ${reason instanceof Error ? reason.message : 'startup failed'}. Check ${home} and restore a cold backup into a new directory if needed.`,
-      );
+      const message = reason instanceof Error ? reason.message : 'Startup failed.';
+      throw new Error(database ? `Local ${phase}: ${message}` : message);
     }
   } finally {
     clearTimeout(startup);
@@ -343,6 +337,7 @@ export async function supervise(options: Launch, ready: (info: Ready) => void) {
     } finally {
       process.off('SIGINT', requestStop);
       process.off('SIGTERM', requestStop);
+      process.off('SIGHUP', requestStop);
       process.off('disconnect', requestStop);
     }
   }
